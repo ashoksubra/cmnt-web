@@ -85,6 +85,13 @@ function isRgb(spec: string): boolean {
   return /^rgb\s*\(/i.test(spec);
 }
 
+/** Named ink or a `#rrggbb` token. Hex has no comma, so it survives `SwaraPrefs` splitting. */
+function namedOrHexColor(spec: string): string | null {
+  if (NAMED_COLORS.has(spec.toLowerCase())) return spec;
+  if (/^#[0-9a-f]{6}$/i.test(spec)) return spec.toLowerCase();
+  return null;
+}
+
 function parseRgb(spec: string): string | null {
   const m = /rgb\s*\(\s*([0-9.]+)\s*[,.]\s*([0-9.]+)\s*[,.]\s*([0-9.]+)\s*\)/i.exec(spec);
   if (!m) return null;
@@ -583,7 +590,7 @@ class Parser {
           else if (sl === "tight") tight = true;
           else if (sl === "left" || sl === "right" || sl === "center") alignment = sl;
           else if (isRgb(p)) color = parseRgb(p);
-          else if (NAMED_COLORS.has(sl)) color = p;
+          else if (namedOrHexColor(p) != null) color = namedOrHexColor(p);
           else {
             const base = sl.split(":")[0]!;
             if (LANGUAGES.has(base)) lang = sl;
@@ -913,7 +920,7 @@ class Parser {
           if (/^[1-9][0-9]*$/.test(s0)) fontSize = s0;
           else if (s0.toLowerCase() === "bold") bold = true;
           else if (isRgb(s0)) color = parseRgb(s0);
-          else if (NAMED_COLORS.has(s0.toLowerCase())) color = s0;
+          else if (namedOrHexColor(s0) != null) color = namedOrHexColor(s0);
           else fontName = s0;
         }
         const prefs =

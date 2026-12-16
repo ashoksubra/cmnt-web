@@ -1,4 +1,5 @@
 import { parse, ParseException } from "@cmnt/core/CmntParser";
+import { applyScoreHeader, readScoreHeader } from "@cmnt/core/ScoreHeader";
 import { VisualHeading, VisualRow } from "@cmnt/core/Layout";
 import type { LayoutItem } from "@cmnt/core/Layout";
 import { layoutSongFitting } from "@cmnt/core/LayoutFitting";
@@ -35,6 +36,7 @@ import {
 } from "@cmnt/core/Playback";
 import { SCHOOL_PRESETS, DEFAULT_SCHOOL_ID, schoolById } from "@cmnt/theme/schools";
 import type { SchoolId, SchoolPreset, UiLangOverride } from "@cmnt/theme/schools";
+import { mountHeaderPanel } from "./headerPanel";
 import { buildMenubar, type MenuItem } from "./menubar";
 import { HELP_COMPOSER, HELP_YAML, type HelpTopic } from "./helpTopics";
 import { createCanvasMetrics, typePrefsFromSong } from "./canvasMeasure";
@@ -71,12 +73,14 @@ const FIXTURES: Record<string, string> = {
 };
 
 const NEW_SONG_TEMPLATE = [
-  "Heading: \"Untitled\",bold,center,20",
-  "Heading: \"Composer\",italic,center,16,tight",
-  "Language: English",
-  "Raagam: Mayamalavagowla",
-  "Tala: Adi",
-  "DefaultSpeed: 0",
+  "---",
+  "title: Untitled",
+  "composer: Composer",
+  "language: English",
+  "raga: Mayamalavagowla",
+  "tala: Adi",
+  "speed: 0",
+  "---",
   "",
   "S: s r g m | p d n s'",
   "L: sa ri ga ma pa da ni sa",
@@ -144,6 +148,7 @@ let playbackHandle: PlaybackHandle | null = null;
 let syntaxHelpDismissed = false;
 
 const YAML_SYNTAX_HELP = [
+  "The Score panel edits the common fields and writes this header.",
   "Optional header: start and end with --- on its own line.",
   "Keys are lowercase (raga: not Raagam:).",
   "",
@@ -579,6 +584,12 @@ function updateSyntaxHelp(): void {
     return;
   }
   const text = sourceInput.value;
+  const panelOpen = !document.querySelector("#header-panel")?.classList.contains("collapsed");
+  // The score panel already edits these fields. Keep the source visible while it is open.
+  if (panelOpen && (looksLikeYamlFrontMatter(text) || text.trim() === NEW_SONG_TEMPLATE.trim())) {
+    syntaxHelp.hidden = true;
+    return;
+  }
   if (looksLikeYamlFrontMatter(text)) {
     syntaxHelp.hidden = false;
     syntaxHelpTitle.textContent = "YAML front matter — keys & shape";
@@ -819,44 +830,37 @@ function renderScoreAtWidth(
   return { svg, items, forceScript, warnings: song.parseWarnings };
 }
 
-/** Insert or replace DefaultSpeed: in the source (notation density 0/1/2 — not BPM). */
-function upsertDefaultSpeedDirective(source: string, n: number): string {
-  const line = `DefaultSpeed: ${n}`;
-  const lines = source.split("\n");
-  const idx = lines.findIndex((l) => /^DefaultSpeed\s*:/i.test(l.trim()));
-  if (idx >= 0) {
-    lines[idx] = line;
-    return lines.join("\n");
-  }
-  let insertAt = lines.findIndex((l) => /^(Tala|Raagam|Ragam|Language)\s*:/i.test(l.trim()));
-  if (insertAt < 0) {
-    let sawOpen = false;
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i]!.trim() === "---") {
-        if (!sawOpen) sawOpen = true;
-        else {
-          insertAt = i;
-          break;
-        }
-      }
-    }
-  }
-  if (insertAt >= 0) lines.splice(insertAt + 1, 0, line);
-  else lines.unshift(line);
-  return lines.join("\n");
+/** Refresh the score form from the editor unless a field in it still has focus. */
+let syncHeaderPanel: () => void = () => {};
+
+/** Replace the editor text from the score form or a menu that edits the same header. */
+function writeHeaderText(next: string): void {
+  if (next === sourceInput.value) return;
+  sourceInput.value = next;
+  buildSourceGutter();
+  markDirty();
+  updateSyntaxHelp();
+  render();
+}
+
+function editScoreHeader(mut: (header: ReturnType<typeof readScoreHeader>) => void): void {
+  const header = readScoreHeader(sourceInput.value);
+  mut(header);
+  writeHeaderText(applyScoreHeader(sourceInput.value, header));
 }
 
 function applyNotationDefaultSpeed(n: number): void {
   if (![0, 1, 2].includes(n)) return;
-  sourceInput.value = upsertDefaultSpeedDirective(sourceInput.value, n);
-  markDirty();
-  render();
+  editScoreHeader((header) => {
+    header.speed = String(n);
+  });
   setStatusOk(
     `DefaultSpeed: ${n} (notation density) — BPM/click are separate playback controls`,
   );
 }
 
 function render(): void {
+  syncHeaderPanel();
   try {
     const { svg, items, forceScript, warnings } = renderScoreAtWidth(PREVIEW_CONTENT_WIDTH, true);
     syncHeaderFields(items);
@@ -1412,9 +1416,12 @@ function promptAndInsert(title: string, template: (value: string) => string, ini
 
 function promptTala(): void {
   const list = TALA_NAMES.join(", ");
-  const value = window.prompt(`Tala name (e.g. Adi, Rupaka).\nKnown: ${list}`, "Adi");
+  const current = readScoreHeader(sourceInput.value).tala || "Adi";
+  const value = window.prompt(`Tala name (e.g. Adi, Rupaka).\nKnown: ${list}`, current);
   if (value == null || value.trim() === "") return;
-  insertAtCursor(`Tala: ${value.trim()}\n`);
+  editScoreHeader((h) => {
+    h.tala = value.trim();
+  });
 }
 
 function promptSubscript(sub: boolean): void {
@@ -1426,8 +1433,7 @@ function promptSubscript(sub: boolean): void {
 
 /** Catalogue raga from the current source (`Raagam:`), if any. */
 function currentCatalogueRagaName(): string {
-  const m = /^(?:Raagam|Ragam)\s*:\s*(.+)$/im.exec(sourceInput.value);
-  return m?.[1]?.trim() ?? "";
+  return readScoreHeader(sourceInput.value).raga;
 }
 
 function fillEditRagaForm(name: string): void {
@@ -1611,11 +1617,11 @@ function buildAppMenus(): void {
   ];
 
   const languageItems: MenuItem[] = [
-    { label: "English (roman)", action: () => insertAtCursor("Language: English\n") },
-    { label: "Tamil", action: () => insertAtCursor("Language: Tamil\n") },
-    { label: "Telugu", action: () => insertAtCursor("Language: Telugu\n") },
-    { label: "Kannada", action: () => insertAtCursor("Language: Kannada\n") },
-    { label: "Sanskrit", action: () => insertAtCursor("Language: Sanskrit\n") },
+    { label: "English (roman)", action: () => editScoreHeader((h) => { h.language = "English"; }) },
+    { label: "Tamil", action: () => editScoreHeader((h) => { h.language = "Tamil"; }) },
+    { label: "Telugu", action: () => editScoreHeader((h) => { h.language = "Telugu"; }) },
+    { label: "Kannada", action: () => editScoreHeader((h) => { h.language = "Kannada"; }) },
+    { label: "Sanskrit", action: () => editScoreHeader((h) => { h.language = "Sanskrit"; }) },
   ];
 
   const uiLangItems: MenuItem[] = (
@@ -1841,7 +1847,14 @@ function buildAppMenus(): void {
         { separator: true },
         {
           label: "Raagam Name…",
-          action: () => promptAndInsert("Raagam name (roman catalogue spelling)", (v) => `Raagam: ${v}\n`, "Sri"),
+          action: () => {
+            const current = readScoreHeader(sourceInput.value).raga || "Sri";
+            const value = window.prompt("Raagam name (roman catalogue spelling)", current);
+            if (value == null || value.trim() === "") return;
+            editScoreHeader((h) => {
+              h.raga = value.trim();
+            });
+          },
         },
         {
           label: "Edit Raga (Aro/Ava)…",
@@ -2044,5 +2057,11 @@ updateDocTitle();
     markClean();
   }
 }
+updateSyntaxHelp();
+syncHeaderPanel = mountHeaderPanel({
+  getSource: () => sourceInput.value,
+  setSource: writeHeaderText,
+  onToggle: () => updateSyntaxHelp(),
+}).sync;
 updateSyntaxHelp();
 applySchool(schoolSelect.value as SchoolId);

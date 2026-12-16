@@ -45,10 +45,64 @@ export class YamlFrontMatterError extends Error {
   }
 }
 
-interface YamlMap {
+export interface YamlMap {
   [key: string]: YamlValue;
 }
-type YamlValue = string | YamlMap;
+export type YamlValue = string | YamlMap;
+
+/** Where a leading `---` block sits, so a header edit can rewrite just that block. */
+export type FrontMatterSplit = {
+  present: boolean;
+  /** Lines before the opening fence. Empty when the file starts on the fence. */
+  leading: string[];
+  /** Lines between the fences, not including the fences. */
+  blockLines: string[];
+  /** Lines after the closing fence. The whole file when `present` is false. */
+  rest: string[];
+};
+
+/**
+ * Finds an opening `---` fence on the first non-blank line and its closing fence.
+ * An unclosed fence is treated as no front matter, matching `preprocess`.
+ */
+export function splitFrontMatter(text: string): FrontMatterSplit {
+  const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length && lines[i]!.trim() === "") i++;
+  if (i >= lines.length || lines[i]!.trim() !== "---") {
+    return { present: false, leading: [], blockLines: [], rest: lines };
+  }
+  let blockEnd = -1;
+  for (let j = i + 1; j < lines.length; j++) {
+    if (lines[j]!.trim() === "---") {
+      blockEnd = j;
+      break;
+    }
+  }
+  if (blockEnd === -1) {
+    return { present: false, leading: [], blockLines: [], rest: lines };
+  }
+  return {
+    present: true,
+    leading: lines.slice(0, i),
+    blockLines: lines.slice(i + 1, blockEnd),
+    rest: lines.slice(blockEnd + 1),
+  };
+}
+
+/** Puts a rewritten front-matter block back where `split` found it. */
+export function joinFrontMatter(split: FrontMatterSplit, blockLines: string[]): string {
+  const parts: string[] = [];
+  if (split.leading.length > 0) parts.push(split.leading.join("\n"));
+  parts.push(["---", ...blockLines, "---"].join("\n"));
+  parts.push(split.rest.join("\n"));
+  return parts.join("\n");
+}
+
+/** Parses the inside of a `---` block. Does not translate to classic directives. */
+export function parseYamlMap(blockLines: string[]): YamlMap {
+  return parseBlock(blockLines);
+}
 
 /** Line numbers in the translated text, mapped back onto the editor buffer. */
 export interface AlignedSource {

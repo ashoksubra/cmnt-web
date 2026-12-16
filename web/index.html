@@ -198,6 +198,83 @@
           <pre id="help-dialog-body" class="help-dialog-body"></pre>
         </dialog>
 
+        <section id="header-panel" class="header-panel" aria-label="Score header">
+          <div class="header-panel-bar">
+            <div class="header-panel-intro">
+              <h2>Score</h2>
+              <p class="header-panel-note">Krithi, raga, tala, and ink. Written into the YAML header.</p>
+            </div>
+            <button
+              type="button"
+              id="header-panel-toggle"
+              class="header-panel-toggle"
+              aria-expanded="true"
+              aria-controls="header-panel-body"
+            >
+              Hide
+            </button>
+          </div>
+          <div id="header-panel-body" class="header-panel-body">
+            <div class="header-grid">
+              <label class="field">
+                <span>Krithi</span>
+                <input id="hdr-title" type="text" autocomplete="off" spellcheck="false" placeholder="Song name" />
+              </label>
+              <label class="field">
+                <span>Composer</span>
+                <input id="hdr-composer" type="text" autocomplete="off" spellcheck="false" placeholder="Composer" />
+              </label>
+              <label class="field">
+                <span>Raga</span>
+                <input id="hdr-raga" type="text" list="hdr-raga-list" autocomplete="off" spellcheck="false" placeholder="Catalogue name" />
+                <datalist id="hdr-raga-list"></datalist>
+              </label>
+              <label class="field">
+                <span>Tala</span>
+                <select id="hdr-tala"></select>
+              </label>
+              <label class="field">
+                <span>Language</span>
+                <select id="hdr-language"></select>
+              </label>
+              <label class="field">
+                <span>Speed</span>
+                <select id="hdr-speed" title="Notation density 0 / 1 / 2. Playback tempo stays on Play."></select>
+              </label>
+            </div>
+            <div class="ink-grid">
+              <fieldset class="ink-card">
+                <legend>Notes</legend>
+                <div class="ink-controls">
+                  <div class="swatches" id="hdr-swara-color" role="radiogroup" aria-label="Note color"></div>
+                  <label class="field field-mini">
+                    <span>Size</span>
+                    <select id="hdr-swara-size" aria-label="Note size"></select>
+                  </label>
+                  <label class="field field-mini">
+                    <span>Font</span>
+                    <select id="hdr-swara-font" aria-label="Note font"></select>
+                  </label>
+                </div>
+              </fieldset>
+              <fieldset class="ink-card">
+                <legend>Lyrics</legend>
+                <div class="ink-controls">
+                  <div class="swatches" id="hdr-lyric-color" role="radiogroup" aria-label="Lyric color"></div>
+                  <label class="field field-mini">
+                    <span>Size</span>
+                    <select id="hdr-lyric-size" aria-label="Lyric size"></select>
+                  </label>
+                  <label class="field field-mini">
+                    <span>Font</span>
+                    <select id="hdr-lyric-font" aria-label="Lyric font"></select>
+                  </label>
+                </div>
+              </fieldset>
+            </div>
+          </div>
+        </section>
+
         <div id="syntax-help" class="syntax-help" hidden>
           <div class="syntax-help-header">
             <strong id="syntax-help-title">YAML front matter</strong>

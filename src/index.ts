@@ -67,6 +67,8 @@ export {
   upsertDisplayDirectives,
 } from "./core/RagamTalamDisplay.js";
 export type { RagamTalamParts, RagamTalamDisplayOverrides } from "./core/RagamTalamDisplay.js";
+export { readScoreHeader, applyScoreHeader, emptyScoreHeader, emptyInk } from "./core/ScoreHeader.js";
+export type { ScoreHeader, InkStyle } from "./core/ScoreHeader.js";
 export {
   melakartaNumberForName,
   melakartaName,
