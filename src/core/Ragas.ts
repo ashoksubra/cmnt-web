@@ -145,6 +145,8 @@ type StoredCorrection = {
   aro: string;
   ava: string;
   dwija: boolean;
+  /** The name is gone from the live catalogue, including a bundled janya. */
+  deleted?: boolean;
 };
 
 let correctionsLoaded = 0;
@@ -298,7 +300,12 @@ function asStored(value: unknown): StoredCorrection | null {
   const melakarta = typeof o.melakarta === "number" ? o.melakarta : Number.NaN;
   const aro = typeof o.aro === "string" ? o.aro.trim() : "";
   const ava = typeof o.ava === "string" ? o.ava.trim() : "";
-  if (name === "" || !Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) return null;
+  if (name === "") return null;
+  if (o.deleted === true) {
+    const parent = Number.isInteger(melakarta) && melakarta >= 1 && melakarta <= 72 ? melakarta : 1;
+    return { name, melakarta: parent, aro: "S", ava: "S", dwija: false, deleted: true };
+  }
+  if (!Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) return null;
   if (!/^[SRGMPDNXY]+$/.test(aro) || !/^[SRGMPDNXY]+$/.test(ava)) return null;
   return { name, melakarta, aro, ava, dwija: o.dwija === true };
 }
@@ -364,7 +371,83 @@ function restoreBundled(name: string): void {
   else DWIJA_BY_NAME.delete(key);
 }
 
+function dropRaga(name: string): void {
+  const key = normalize(name);
+  JANYA_BY_NAME.delete(key);
+  DWIJA_BY_NAME.delete(key);
+  MEL_OVERRIDE.delete(key);
+}
+
+/**
+ * Remove a janya from the live catalogue. A bundled name stays out until it is
+ * added again. One of the 72 mēḷakarta names cannot be removed.
+ */
+export function removeRaga(name: string): { name: string; melakarta: number; bundled: boolean } {
+  const trimmed = name?.trim() ?? "";
+  if (trimmed === "") throw new Error("Raga name can't be empty.");
+  if (melakartaNumberForName(trimmed) != null) {
+    throw new Error("A mēḷakarta is one of the 72. It can't be deleted.");
+  }
+  const scale = scaleForName(trimmed);
+  if (scale == null) throw new Error(`“${trimmed}” is not in the catalogue.`);
+  const key = normalize(trimmed);
+  const bundled = BASE_JANYA.has(key) || BASE_DWIJA.has(key);
+  dropRaga(trimmed);
+  persistRemoveFromStorage(LS_JANYA, trimmed);
+  persistRemoveFromStorage(LS_DWIJA, trimmed);
+  persistRemoveFromStorage(LS_MEL, trimmed);
+  if (bundled) {
+    upsertJson(
+      { name: trimmed, melakarta: scale.melakarta, aro: "S", ava: "S", dwija: false, deleted: true },
+      trimmed,
+    );
+  } else {
+    upsertJson(null, trimmed);
+  }
+  invalidateRagaIndex();
+  correctionsLoaded++;
+  return { name: trimmed, melakarta: scale.melakarta, bundled };
+}
+
+/**
+ * Rename a janya and store the scale and parent under the new name.
+ * The previous name leaves the catalogue.
+ */
+export function renameRaga(
+  from: string,
+  to: string,
+  melakarta: number,
+  aroInput: string,
+  avaInput: string,
+  dwija: boolean,
+): { saved: ScaleApproval; removed: string | null; bundled: boolean } {
+  const prev = from?.trim() ?? "";
+  const next = to?.trim() ?? "";
+  if (prev === "" || next === "") throw new Error("Raga name can't be empty.");
+  if (melakartaNumberForName(prev) != null || melakartaNumberForName(next) != null) {
+    throw new Error("A mēḷakarta name can't be renamed.");
+  }
+  if (scaleForName(prev) == null) throw new Error(`“${prev}” is not in the catalogue.`);
+  if (normalize(prev) !== normalize(next) && scaleForName(next) != null) {
+    throw new Error(`“${next}” is already in the catalogue.`);
+  }
+  const saved = applyCorrection(next, melakarta, aroInput, avaInput, dwija);
+  if (normalize(prev) === normalize(next)) return { saved, removed: null, bundled: false };
+  const dropped = removeRaga(prev);
+  return { saved, removed: prev, bundled: dropped.bundled };
+}
+
 function installCorrection(entry: StoredCorrection, persist: boolean): void {
+  if (entry.deleted) {
+    dropRaga(entry.name);
+    if (persist) {
+      persistRemoveFromStorage(LS_JANYA, entry.name);
+      persistRemoveFromStorage(LS_DWIJA, entry.name);
+      persistRemoveFromStorage(LS_MEL, entry.name);
+      upsertJson(entry, entry.name);
+    }
+    return;
+  }
   const key = normalize(entry.name);
   const row: JanyaRaga = { name: entry.name, melakarta: entry.melakarta, aro: entry.aro, ava: entry.ava };
   if (melakartaNumberForName(entry.name) != null) {

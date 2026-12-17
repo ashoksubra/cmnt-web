@@ -11,6 +11,8 @@ import {
   lookupAny,
   melakartaAroAva,
   melakartaNumberForName,
+  removeRaga,
+  renameRaga,
   scaleForName,
   searchRagas,
 } from "@cmnt/core/Ragas";
@@ -143,6 +145,23 @@ describe("Ragas", () => {
     applyCorrection("Hamsadwani", orig!.melakarta, orig!.aro, orig!.ava, false);
     expect(janyaForName("Hamsadwani")?.melakarta).toBe(29);
     expect(ragamHeading("Hamsadwani")).toContain("(29)");
+  });
+
+  it("renames a raga and can delete it from the catalogue", () => {
+    const orig = janyaForName("Bahudari");
+    expect(orig?.melakarta).toBe(28);
+    const renamed = renameRaga("Bahudari", "Bahudari Edited", 22, orig!.aro, orig!.ava, false);
+    expect(renamed.removed).toBe("Bahudari");
+    expect(janyaForName("Bahudari")).toBeNull();
+    expect(janyaForName("Bahudari Edited")?.melakarta).toBe(22);
+    expect(ragamHeading("Bahudari Edited")).toContain("(22)");
+    expect(() => removeRaga("Kalyani")).toThrow(/72/);
+    const gone = removeRaga("Bahudari Edited");
+    expect(gone.melakarta).toBe(22);
+    expect(scaleForName("Bahudari Edited")).toBeNull();
+    expect(scaleForName("Bahudari")).toBeNull();
+    applyCorrection("Bahudari", orig!.melakarta, orig!.aro, orig!.ava, false);
+    expect(janyaForName("Bahudari")?.melakarta).toBe(28);
   });
 
   it("applyCorrection overrides a bundled janya Aro/Ava", () => {

@@ -12,6 +12,7 @@ type CatalogueEntry = {
   aro: string;
   ava: string;
   dwija: boolean;
+  deleted?: boolean;
 };
 
 /** Dev-server only: Approve writes resources/ragas/corrections.json. */
@@ -47,15 +48,17 @@ function ragaCorrectionWriter(): Plugin {
             const key = name.toLowerCase().replace(/[^a-z]/g, "");
             const doc = readCatalogue(file);
             doc.entries = doc.entries.filter((entry) => entry.name.toLowerCase().replace(/[^a-z]/g, "") !== key);
-            if (body.remove !== true) {
+            if (body.remove === true && body.deleted === true) {
+              doc.entries.push({ name, melakarta: 1, aro: "S", ava: "S", dwija: false, deleted: true });
+            } else if (body.remove !== true) {
               const melakarta = typeof body.melakarta === "number" ? body.melakarta : Number.NaN;
               const aro = typeof body.aro === "string" ? body.aro : "";
               const ava = typeof body.ava === "string" ? body.ava : "";
               if (!Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) throw new Error("melakarta");
               if (!/^[SRGMPDNXY]+$/.test(aro) || !/^[SRGMPDNXY]+$/.test(ava)) throw new Error("scale");
               doc.entries.push({ name, melakarta, aro, ava, dwija: body.dwija === true });
-              doc.entries.sort((a, b) => a.name.localeCompare(b.name));
             }
+            doc.entries.sort((a, b) => a.name.localeCompare(b.name));
             writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
             res.statusCode = 204;
             res.end();
@@ -77,7 +80,12 @@ function readCatalogue(file: string): { entries: CatalogueEntry[] } {
     for (const item of parsed.entries) {
       if (item == null || typeof item !== "object") continue;
       const o = item as Record<string, unknown>;
-      if (typeof o.name !== "string" || typeof o.melakarta !== "number") continue;
+      if (typeof o.name !== "string" || o.name.trim() === "") continue;
+      if (o.deleted === true) {
+        entries.push({ name: o.name.trim(), melakarta: 1, aro: "S", ava: "S", dwija: false, deleted: true });
+        continue;
+      }
+      if (typeof o.melakarta !== "number") continue;
       if (typeof o.aro !== "string" || typeof o.ava !== "string") continue;
       entries.push({
         name: o.name,
