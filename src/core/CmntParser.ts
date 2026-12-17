@@ -883,7 +883,6 @@ class Parser {
         if (number !== null) {
           song.melakarta = number;
           displayName = Ragas.melakartaName(number) ?? name;
-          this.pendingAroAvaText = Ragas.melakartaAroAva(number);
         } else if (dwija !== null) {
           // Dwi-madhyama (both M1 and M2) scale -- playback can only use one
           // fixed madhyama per song for now, so this sets the parent melakarta
@@ -891,11 +890,9 @@ class Parser {
           // shows both madhyamas either way.
           song.melakarta = dwija.melakarta;
           displayName = dwija.name;
-          this.pendingAroAvaText = Ragas.dwijaAroAva(dwija);
         } else if (janya !== null) {
           song.melakarta = janya.melakarta;
           displayName = janya.name;
-          this.pendingAroAvaText = Ragas.janyaAroAva(janya);
         } else {
           // Not recognized (name not in the melakarta, dwi-madhyama, or bundled
           // janya table) -- still show the name; playback falls back to the
@@ -903,6 +900,8 @@ class Parser {
           // Melakarta:/Raagam: name says otherwise.
           displayName = name;
         }
+        const aroText = Ragas.headingAroAva(name);
+        if (aroText !== null) this.pendingAroAvaText = aroText;
         this.pendingRagamClause = `Ragam : ${displayName}${resolvedMelakarta !== null ? ` (${resolvedMelakarta})` : ""}`;
         this.updateRagamTalamHeading(lineNo);
         continue;

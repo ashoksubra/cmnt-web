@@ -11,3 +11,5 @@ function loadFromFs(filename: string): string {
 export const janyasTsv = loadFromFs("janyas.tsv");
 export const janyasDwijaTsv = loadFromFs("janyas_dwija.tsv");
 export const sriRagamTsv = loadFromFs("sri_ragam.tsv");
+/** Approved scale corrections. Empty until a raga is approved. */
+export const ragaCorrectionsJson = loadFromFs("corrections.json");

@@ -8,7 +8,7 @@
  * Ported from CMNT-Notation-Studio-source/src/cmnt/core/Ragas.java
  */
 import { melakartaVariantNumbers } from "./Melakarta.js";
-import { janyasDwijaTsv, janyasTsv, sriRagamTsv } from "./ragasTables.js";
+import { janyasDwijaTsv, janyasTsv, ragaCorrectionsJson, sriRagamTsv } from "./ragasTables.js";
 
 /** Index 0 is unused so melakarta numbers (1-72) index directly. */
 export const MELAKARTA_NAMES: readonly (string | null)[] = [
@@ -127,9 +127,25 @@ loadTable(janyasTsv, JANYA_BY_NAME);
 loadTable(janyasDwijaTsv, DWIJA_BY_NAME);
 loadTable(sriRagamTsv, DWIJA_BY_NAME);
 
+/** Bundled tables, before any approved correction is laid on top. */
+const BASE_JANYA = new Map(JANYA_BY_NAME);
+const BASE_DWIJA = new Map(DWIJA_BY_NAME);
+/** Per-name replacements for a melakarta's formula scale. */
+const MEL_OVERRIDE = new Map<string, JanyaRaga>();
+
 /** Browser persistence for user corrections (mirrors JAR raga_corrections*.tsv). */
 const LS_JANYA = "cmnt.raga_corrections";
 const LS_DWIJA = "cmnt.raga_corrections_dwija";
+const LS_MEL = "cmnt.raga_corrections_melakarta";
+const LS_JSON = "cmnt.raga_corrections.json";
+
+type StoredCorrection = {
+  name: string;
+  melakarta: number;
+  aro: string;
+  ava: string;
+  dwija: boolean;
+};
 
 let correctionsLoaded = 0;
 
@@ -197,15 +213,30 @@ function persistCorrectionTable(key: string, name: string, entry: JanyaRaga): vo
   storageSet(key, lines.join("\n") + "\n");
 }
 
+loadBundledCorrections();
 loadCorrectionsFromStorage();
+correctionsLoaded += loadCorrectionTsv(storageGet(LS_MEL), MEL_OVERRIDE);
+loadJsonCorrections();
 
 export function correctionsLoadedCount(): number {
   return correctionsLoaded;
 }
 
+export type ScaleApproval = {
+  name: string;
+  melakarta: number;
+  /** Compact internal encoding (S R G …, X/Y for the two madhyamas). */
+  aro: string;
+  ava: string;
+  dwija: boolean;
+  /** True when the approved scale is the bundled one, so the correction was dropped. */
+  removed: boolean;
+};
+
 /**
- * Fix or add a janya / dwi-madhyama raga in the live tables and persist to
- * localStorage (browser). Melakartas are formula-based and cannot be edited.
+ * Fix or add a raga scale in the live tables and persist it in this browser.
+ * A melakarta name replaces that name's formula line. Approving the bundled
+ * scale again drops the correction.
  */
 export function applyCorrection(
   name: string,
@@ -213,28 +244,29 @@ export function applyCorrection(
   aroInput: string,
   avaInput: string,
   dwija: boolean,
-): void {
+): ScaleApproval {
   const aro = encodeUserSequence(aroInput);
   const ava = encodeUserSequence(avaInput);
   const trimmed = name?.trim() ?? "";
   if (trimmed === "") throw new Error("Raga name can't be empty.");
-  if (melakarta < 1 || melakarta > 72) throw new Error("Melakarta number must be 1-72.");
   if (aro === "" || ava === "") throw new Error("Arohana/Avarohana can't be empty.");
-  if (melakartaNumberForName(trimmed) != null) {
-    throw new Error(
-      `"${trimmed}" is a melakarta — its Aro/Ava comes from a fixed formula and can't be edited here.`,
-    );
+  const melNumber = melakartaNumberForName(trimmed);
+  const isMel = melNumber != null;
+  const parent = isMel ? melNumber : melakarta;
+  if (parent < 1 || parent > 72) throw new Error("Melakarta number must be 1-72.");
+  const useDwija = !isMel && (dwija || aro.includes("X") || aro.includes("Y") || ava.includes("X") || ava.includes("Y"));
+  const stored: StoredCorrection = { name: trimmed, melakarta: parent, aro, ava, dwija: useDwija };
+  if (matchesBundled(stored)) {
+    restoreBundled(trimmed);
+    forgetStored(trimmed);
+    invalidateRagaIndex();
+    correctionsLoaded++;
+    return { ...stored, dwija: useDwija, removed: true };
   }
-  const entry: JanyaRaga = { name: trimmed, melakarta, aro, ava };
-  const table = dwija ? DWIJA_BY_NAME : JANYA_BY_NAME;
-  // Move out of the other table if the dwija flag changed.
-  const other = dwija ? JANYA_BY_NAME : DWIJA_BY_NAME;
-  other.delete(normalize(trimmed));
-  table.set(normalize(trimmed), entry);
-  persistCorrectionTable(dwija ? LS_DWIJA : LS_JANYA, trimmed, entry);
-  // Drop from the opposite storage file if present.
-  persistRemoveFromStorage(dwija ? LS_JANYA : LS_DWIJA, trimmed);
+  installCorrection(stored, true);
+  invalidateRagaIndex();
   correctionsLoaded++;
+  return { ...stored, removed: false };
 }
 
 function persistRemoveFromStorage(key: string, name: string): void {
@@ -257,6 +289,107 @@ function persistRemoveFromStorage(key: string, name: string): void {
     lines.push(trimmed);
   }
   if (changed) storageSet(key, lines.length ? lines.join("\n") + "\n" : "");
+}
+
+function asStored(value: unknown): StoredCorrection | null {
+  if (value == null || typeof value !== "object") return null;
+  const o = value as Record<string, unknown>;
+  const name = typeof o.name === "string" ? o.name.trim() : "";
+  const melakarta = typeof o.melakarta === "number" ? o.melakarta : Number.NaN;
+  const aro = typeof o.aro === "string" ? o.aro.trim() : "";
+  const ava = typeof o.ava === "string" ? o.ava.trim() : "";
+  if (name === "" || !Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) return null;
+  if (!/^[SRGMPDNXY]+$/.test(aro) || !/^[SRGMPDNXY]+$/.test(ava)) return null;
+  return { name, melakarta, aro, ava, dwija: o.dwija === true };
+}
+
+function readJsonDocument(text: string | null): StoredCorrection[] {
+  if (text == null || text.trim() === "") return [];
+  try {
+    const parsed = JSON.parse(text) as { entries?: unknown };
+    if (!Array.isArray(parsed.entries)) return [];
+    const out: StoredCorrection[] = [];
+    for (const item of parsed.entries) {
+      const stored = asStored(item);
+      if (stored != null) out.push(stored);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function loadBundledCorrections(): void {
+  for (const entry of readJsonDocument(ragaCorrectionsJson)) installCorrection(entry, false);
+}
+
+function loadJsonCorrections(): void {
+  const entries = readJsonDocument(storageGet(LS_JSON));
+  correctionsLoaded += entries.length;
+  for (const entry of entries) installCorrection(entry, false);
+}
+
+function upsertJson(entry: StoredCorrection | null, name: string): void {
+  const key = normalize(name);
+  const entries = readJsonDocument(storageGet(LS_JSON)).filter((e) => normalize(e.name) !== key);
+  if (entry != null) entries.push(entry);
+  storageSet(LS_JSON, JSON.stringify({ entries }, null, 2));
+}
+
+function forgetStored(name: string): void {
+  persistRemoveFromStorage(LS_JANYA, name);
+  persistRemoveFromStorage(LS_DWIJA, name);
+  persistRemoveFromStorage(LS_MEL, name);
+  upsertJson(null, name);
+}
+
+function matchesBundled(entry: StoredCorrection): boolean {
+  if (melakartaNumberForName(entry.name) != null) {
+    return entry.aro === "SRGMPDNS" && entry.ava === "SNDPMGRS";
+  }
+  const key = normalize(entry.name);
+  const base = entry.dwija ? BASE_DWIJA.get(key) : BASE_JANYA.get(key);
+  if (base == null) return false;
+  return base.melakarta === entry.melakarta && base.aro === entry.aro && base.ava === entry.ava;
+}
+
+function restoreBundled(name: string): void {
+  const key = normalize(name);
+  MEL_OVERRIDE.delete(key);
+  const baseJ = BASE_JANYA.get(key);
+  const baseD = BASE_DWIJA.get(key);
+  if (baseJ != null) JANYA_BY_NAME.set(key, baseJ);
+  else JANYA_BY_NAME.delete(key);
+  if (baseD != null) DWIJA_BY_NAME.set(key, baseD);
+  else DWIJA_BY_NAME.delete(key);
+}
+
+function installCorrection(entry: StoredCorrection, persist: boolean): void {
+  const key = normalize(entry.name);
+  const row: JanyaRaga = { name: entry.name, melakarta: entry.melakarta, aro: entry.aro, ava: entry.ava };
+  if (melakartaNumberForName(entry.name) != null) {
+    const mel = melakartaNumberForName(entry.name)!;
+    const fixed: JanyaRaga = { ...row, melakarta: mel };
+    MEL_OVERRIDE.set(key, fixed);
+    if (persist) {
+      persistCorrectionTable(LS_MEL, entry.name, fixed);
+      persistRemoveFromStorage(LS_JANYA, entry.name);
+      persistRemoveFromStorage(LS_DWIJA, entry.name);
+      upsertJson({ ...entry, melakarta: mel, dwija: false }, entry.name);
+    }
+    return;
+  }
+  MEL_OVERRIDE.delete(key);
+  const table = entry.dwija ? DWIJA_BY_NAME : JANYA_BY_NAME;
+  const other = entry.dwija ? JANYA_BY_NAME : DWIJA_BY_NAME;
+  other.delete(key);
+  table.set(key, row);
+  if (persist) {
+    persistCorrectionTable(entry.dwija ? LS_DWIJA : LS_JANYA, entry.name, row);
+    persistRemoveFromStorage(entry.dwija ? LS_JANYA : LS_DWIJA, entry.name);
+    persistRemoveFromStorage(LS_MEL, entry.name);
+    upsertJson(entry, entry.name);
+  }
 }
 
 function loadTable(text: string, into: Map<string, JanyaRaga>): void {
@@ -322,12 +455,119 @@ export type RagaLookup = {
 
 export function lookupAny(name: string): RagaLookup {
   const mel = melakartaNumberForName(name);
-  if (mel !== null) return { kind: "MELAKARTA", melakarta: mel, aro: "", ava: "" };
+  if (mel !== null) {
+    const over = MEL_OVERRIDE.get(normalize(name));
+    if (over != null) return { kind: "MELAKARTA", melakarta: mel, aro: over.aro, ava: over.ava };
+    return { kind: "MELAKARTA", melakarta: mel, aro: "SRGMPDNS", ava: "SNDPMGRS" };
+  }
   const j = janyaForName(name);
   if (j !== null) return { kind: "JANYA", melakarta: j.melakarta, aro: j.aro, ava: j.ava };
   const d = dwijaForName(name);
   if (d !== null) return { kind: "DWIJA", melakarta: d.melakarta, aro: d.aro, ava: d.ava };
   return { kind: "UNKNOWN", melakarta: 0, aro: "", ava: "" };
+}
+
+export type RagaHit = {
+  name: string;
+  kind: Exclude<RagaKind, "UNKNOWN">;
+  melakarta: number;
+};
+
+type IndexedRaga = RagaHit & { key: string };
+
+let ragaIndex: IndexedRaga[] | null = null;
+
+function invalidateRagaIndex(): void {
+  ragaIndex = null;
+}
+
+function ragaCatalogue(): IndexedRaga[] {
+  if (ragaIndex != null) return ragaIndex;
+  const byKey = new Map<string, IndexedRaga>();
+  const put = (name: string, kind: IndexedRaga["kind"], melakarta: number, key = normalize(name)) => {
+    if (key === "" || byKey.has(key)) return;
+    byKey.set(key, { name, kind, melakarta, key });
+  };
+  for (let i = 1; i <= 72; i++) {
+    const name = MELAKARTA_NAMES[i];
+    if (name != null && name !== "") put(name, "MELAKARTA", i);
+  }
+  for (const [alias, number] of ALIASES) put(alias, "MELAKARTA", number);
+  for (const j of JANYA_BY_NAME.values()) put(j.name, "JANYA", j.melakarta);
+  const hamsa = JANYA_BY_NAME.get(normalize("Hamsadwani"));
+  if (hamsa != null) {
+    put(hamsa.name, "JANYA", hamsa.melakarta, normalize("Hamsadhwani"));
+    put(hamsa.name, "JANYA", hamsa.melakarta, normalize("Hamsadhvani"));
+  }
+  for (const j of DWIJA_BY_NAME.values()) put(j.name, "DWIJA", j.melakarta);
+  ragaIndex = [...byKey.values()];
+  return ragaIndex;
+}
+
+/** Names matching the letters typed, prefix hits first. Empty query returns nothing. */
+export function searchRagas(query: string, limit = 8): RagaHit[] {
+  const q = normalize(query);
+  if (q === "" || limit <= 0) return [];
+  const starts: RagaHit[] = [];
+  const rest: RagaHit[] = [];
+  for (const row of ragaCatalogue()) {
+    const hit: RagaHit = { name: row.name, kind: row.kind, melakarta: row.melakarta };
+    if (row.key.startsWith(q)) starts.push(hit);
+    else if (row.key.includes(q)) rest.push(hit);
+  }
+  const byName = (a: RagaHit, b: RagaHit) => a.name.localeCompare(b.name);
+  starts.sort(byName);
+  rest.sort(byName);
+  return starts.concat(rest).slice(0, limit);
+}
+
+/** Score line for a raga name, including an approved replacement for a melakarta. */
+export function headingAroAva(name: string): string | null {
+  const over = MEL_OVERRIDE.get(normalize(name));
+  if (over != null) return janyaAroAva(over);
+  const mel = melakartaNumberForName(name);
+  if (mel !== null) return melakartaAroAva(mel);
+  const dwija = dwijaForName(name);
+  if (dwija !== null) return dwijaAroAva(dwija);
+  const janya = janyaForName(name);
+  if (janya !== null) return janyaAroAva(janya);
+  return null;
+}
+
+export type RagaScale = {
+  name: string;
+  kind: Exclude<RagaKind, "UNKNOWN">;
+  melakarta: number;
+  /** Spaced notes for the editor. */
+  aro: string;
+  ava: string;
+  /** Line the score prints, with variant subscripts. */
+  rendered: string;
+  dwija: boolean;
+};
+
+export function scaleForName(name: string): RagaScale | null {
+  const trimmed = name.trim();
+  const looked = lookupAny(trimmed);
+  if (looked.kind === "UNKNOWN") return null;
+  return {
+    name: trimmed,
+    kind: looked.kind,
+    melakarta: looked.melakarta,
+    aro: decodeForEditing(looked.aro),
+    ava: decodeForEditing(looked.ava),
+    rendered: headingAroAva(trimmed) ?? "",
+    dwija: looked.kind === "DWIJA",
+  };
+}
+
+/** Preview line for notes the user is still editing. */
+export function previewAroAva(melakarta: number, aroInput: string, avaInput: string): string | null {
+  if (melakarta < 1 || melakarta > 72) return null;
+  const aro = encodeUserSequence(aroInput);
+  const ava = encodeUserSequence(avaInput);
+  if (aro === "" || ava === "") return null;
+  return janyaAroAva({ name: "", melakarta, aro, ava });
 }
 
 const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";

@@ -16,12 +16,7 @@ import {
   parseRagamTalamHeading,
   upsertDisplayDirectives,
 } from "@cmnt/core/RagamTalamDisplay";
-import {
-  applyCorrection,
-  decodeForEditing,
-  lookupAny,
-  melakartaName,
-} from "@cmnt/core/Ragas";
+import { applyCorrection, melakartaName, scaleForName } from "@cmnt/core/Ragas";
 import { TALA_NAMES } from "@cmnt/core/Talas";
 import {
   INSTRUMENTS,
@@ -1439,42 +1434,37 @@ function currentCatalogueRagaName(): string {
 function fillEditRagaForm(name: string): void {
   const trimmed = name.trim();
   editRagaName.value = trimmed;
-  const current = lookupAny(trimmed);
-  if (current.kind === "MELAKARTA") {
-    editRagaCurrent.textContent =
-      `"${trimmed}" is melakarta ${current.melakarta} (${melakartaName(current.melakarta) ?? "?"}) — Aro/Ava is formula-fixed and cannot be edited.`;
-    editRagaMel.value = String(current.melakarta);
-    editRagaAro.value = "";
-    editRagaAva.value = "";
-    editRagaDwija.checked = false;
-    editRagaMel.disabled = true;
-    editRagaAro.disabled = true;
-    editRagaAva.disabled = true;
-    editRagaDwija.disabled = true;
-    return;
-  }
-  editRagaMel.disabled = false;
+  const scale = scaleForName(trimmed);
   editRagaAro.disabled = false;
   editRagaAva.disabled = false;
-  editRagaDwija.disabled = false;
-  if (current.kind === "UNKNOWN") {
-    editRagaCurrent.textContent =
-      "(not in the library — saving will add it as a new janya)";
+  if (scale == null) {
+    editRagaCurrent.textContent = "(not in the library — saving will add it as a new janya)";
+    editRagaMel.disabled = false;
+    editRagaDwija.disabled = false;
     editRagaMel.value = "";
     editRagaAro.value = "";
     editRagaAva.value = "";
     editRagaDwija.checked = false;
-  } else {
-    const melLabel = melakartaName(current.melakarta) ?? "?";
-    editRagaCurrent.textContent =
-      `Current: Melakarta ${current.melakarta} (${melLabel})\n` +
-      `Aro: ${decodeForEditing(current.aro)}   Ava: ${decodeForEditing(current.ava)}` +
-      (current.kind === "DWIJA" ? "   [dwi-madhyama]" : "");
-    editRagaMel.value = String(current.melakarta);
-    editRagaAro.value = decodeForEditing(current.aro);
-    editRagaAva.value = decodeForEditing(current.ava);
-    editRagaDwija.checked = current.kind === "DWIJA";
+    return;
   }
+  const melLabel = melakartaName(scale.melakarta) ?? "?";
+  editRagaMel.value = String(scale.melakarta);
+  editRagaAro.value = scale.aro;
+  editRagaAva.value = scale.ava;
+  editRagaDwija.checked = scale.dwija;
+  if (scale.kind === "MELAKARTA") {
+    editRagaCurrent.textContent =
+      `Mēḷakarta ${scale.melakarta} (${melLabel}). Saving replaces the formula line for this name.`;
+    editRagaMel.disabled = true;
+    editRagaDwija.disabled = true;
+    return;
+  }
+  editRagaMel.disabled = false;
+  editRagaDwija.disabled = false;
+  editRagaCurrent.textContent =
+    `Current: Melakarta ${scale.melakarta} (${melLabel})\n` +
+    `Aro: ${scale.aro}   Ava: ${scale.ava}` +
+    (scale.dwija ? "   [dwi-madhyama]" : "");
 }
 
 function openEditRagaDialog(initialName?: string): void {
@@ -1507,12 +1497,8 @@ function saveEditRagaFromForm(): boolean {
     setStatusError("Raga name can't be empty");
     return false;
   }
-  const looked = lookupAny(name);
-  if (looked.kind === "MELAKARTA") {
-    setStatusError(`"${name}" is a melakarta — Aro/Ava can't be edited`);
-    return false;
-  }
-  const mel = Number.parseInt(editRagaMel.value.trim(), 10);
+  const looked = scaleForName(name);
+  const mel = looked?.kind === "MELAKARTA" ? looked.melakarta : Number.parseInt(editRagaMel.value.trim(), 10);
   if (!Number.isFinite(mel) || mel < 1 || mel > 72) {
     setStatusError("Melakarta # must be 1–72");
     return false;
@@ -2062,6 +2048,23 @@ syncHeaderPanel = mountHeaderPanel({
   getSource: () => sourceInput.value,
   setSource: writeHeaderText,
   onToggle: () => updateSyntaxHelp(),
+  onScaleApproved: ({ name, filed, removed }) => {
+    render();
+    if (removed) {
+      setStatusOk(
+        filed
+          ? `“${name}” is back to the bundled scale, and the catalogue file was updated.`
+          : `“${name}” is back to the bundled scale on this browser.`,
+      );
+      return;
+    }
+    setStatusOk(
+      filed
+        ? `Approved “${name}”. The scale is written into the raga catalogue.`
+        : `Approved “${name}”. This browser keeps that ārohaṇam and avarohaṇam.`,
+    );
+  },
+  onScaleError: (message) => setStatusError(message),
 }).sync;
 updateSyntaxHelp();
 applySchool(schoolSelect.value as SchoolId);

@@ -1,9 +1,19 @@
 /**
  * Score header form. Reads the open song into the fields and writes a YAML
  * header back when the user edits one. The source editor stays the file.
+ * An approved arohana/avarohana is kept in the raga catalogue.
  */
 
-import { MELAKARTA_NAMES } from "@cmnt/core/Ragas";
+import {
+  applyCorrection,
+  melakartaName,
+  MELAKARTA_NAMES,
+  previewAroAva,
+  scaleForName,
+  searchRagas,
+  type RagaHit,
+  type ScaleApproval,
+} from "@cmnt/core/Ragas";
 import { applyScoreHeader, readScoreHeader, type InkStyle, type ScoreHeader } from "@cmnt/core/ScoreHeader";
 import { TALA_NAMES } from "@cmnt/core/Talas";
 
@@ -24,19 +34,25 @@ const FONTS = [
   "Noto Sans Devanagari",
 ] as const;
 
-const SWATCHES: { color: string; hex: string; label: string }[] = [
-  { color: "", hex: "", label: "School color" },
-  { color: "black", hex: "#111827", label: "Black" },
-  { color: "blue", hex: "#1d4ed8", label: "Blue" },
-  { color: "red", hex: "#b91c1c", label: "Red" },
-  { color: "green", hex: "#15803d", label: "Green" },
-  { color: "brown", hex: "#7c4a1e", label: "Brown" },
-  { color: "purple", hex: "#6d28d9", label: "Purple" },
-  { color: "gray", hex: "#4b5563", label: "Gray" },
+const COLORS: { value: string; label: string; hex?: string }[] = [
+  { value: "", label: "School" },
+  { value: "black", label: "Black", hex: "#111827" },
+  { value: "blue", label: "Blue", hex: "#1d4ed8" },
+  { value: "red", label: "Red", hex: "#b91c1c" },
+  { value: "green", label: "Green", hex: "#15803d" },
+  { value: "brown", label: "Brown", hex: "#7c4a1e" },
+  { value: "purple", label: "Purple", hex: "#6d28d9" },
+  { value: "gray", label: "Gray", hex: "#4b5563" },
+  { value: "orange", label: "Orange", hex: "#c2410c" },
+  { value: "yellow", label: "Yellow", hex: "#a16207" },
+  { value: "cyan", label: "Cyan", hex: "#0e7490" },
+  { value: "magenta", label: "Magenta", hex: "#a21caf" },
+  { value: "white", label: "White", hex: "#ffffff" },
+  { value: "custom", label: "Custom…" },
 ];
 
 const NAMED_HEX: Record<string, string> = Object.fromEntries(
-  SWATCHES.filter((s) => s.color !== "").map((s) => [s.color, s.hex]),
+  COLORS.filter((c) => c.hex).map((c) => [c.value, c.hex!]),
 );
 
 export type HeaderPanelController = {
@@ -50,6 +66,9 @@ export function mountHeaderPanel(opts: {
   setSource: (text: string) => void;
   /** Panel open/closed changed. Used to yield room to the source tip. */
   onToggle?: () => void;
+  /** An arohana/avarohana was approved into the catalogue. */
+  onScaleApproved?: (info: { name: string; filed: boolean; removed: boolean }) => void;
+  onScaleError?: (message: string) => void;
 }): HeaderPanelController {
   const panel = document.querySelector<HTMLElement>("#header-panel")!;
   const body = document.querySelector<HTMLElement>("#header-panel-body")!;
@@ -57,20 +76,29 @@ export function mountHeaderPanel(opts: {
   const title = document.querySelector<HTMLInputElement>("#hdr-title")!;
   const composer = document.querySelector<HTMLInputElement>("#hdr-composer")!;
   const raga = document.querySelector<HTMLInputElement>("#hdr-raga")!;
-  const ragaList = document.querySelector<HTMLDataListElement>("#hdr-raga-list")!;
+  const ragaMenu = document.querySelector<HTMLElement>("#hdr-raga-menu")!;
   const tala = document.querySelector<HTMLSelectElement>("#hdr-tala")!;
   const language = document.querySelector<HTMLSelectElement>("#hdr-language")!;
   const speed = document.querySelector<HTMLSelectElement>("#hdr-speed")!;
-  const swaraColor = document.querySelector<HTMLElement>("#hdr-swara-color")!;
-  const lyricColor = document.querySelector<HTMLElement>("#hdr-lyric-color")!;
+  const swaraColor = document.querySelector<HTMLSelectElement>("#hdr-swara-color")!;
+  const lyricColor = document.querySelector<HTMLSelectElement>("#hdr-lyric-color")!;
+  const swaraCustom = document.querySelector<HTMLInputElement>("#hdr-swara-custom")!;
+  const lyricCustom = document.querySelector<HTMLInputElement>("#hdr-lyric-custom")!;
   const swaraSize = document.querySelector<HTMLSelectElement>("#hdr-swara-size")!;
   const lyricSize = document.querySelector<HTMLSelectElement>("#hdr-lyric-size")!;
   const swaraFont = document.querySelector<HTMLSelectElement>("#hdr-swara-font")!;
   const lyricFont = document.querySelector<HTMLSelectElement>("#hdr-lyric-font")!;
+  const scaleMeta = document.querySelector<HTMLElement>("#hdr-scale-meta")!;
+  const aro = document.querySelector<HTMLInputElement>("#hdr-aro")!;
+  const ava = document.querySelector<HTMLInputElement>("#hdr-ava")!;
+  const approve = document.querySelector<HTMLButtonElement>("#hdr-approve-scale")!;
+  const melField = document.querySelector<HTMLElement>("#hdr-scale-mel-field")!;
+  const melSelect = document.querySelector<HTMLSelectElement>("#hdr-scale-mel")!;
+  const preview = document.querySelector<HTMLElement>("#hdr-scale-preview")!;
 
-  fillRagaList(ragaList);
-  buildSwatches(swaraColor, "Note");
-  buildSwatches(lyricColor, "Lyric");
+  fillColors(swaraColor);
+  fillColors(lyricColor);
+  fillMelakarta(melSelect);
   fillChoice(speed, [
     ["", "Default"],
     ["0", "0 · 1st"],
@@ -84,6 +112,8 @@ export function mountHeaderPanel(opts: {
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let syncedFrom = "";
+  let scaleDirty = false;
+  let menuIndex = -1;
 
   function panelFocused(): boolean {
     return panel.contains(document.activeElement);
@@ -114,6 +144,7 @@ export function mountHeaderPanel(opts: {
     const src = opts.getSource();
     if (!force && src === syncedFrom) return;
     syncedFrom = src;
+    scaleDirty = false;
     fillForm(readScoreHeader(src));
   }
 
@@ -125,8 +156,9 @@ export function mountHeaderPanel(opts: {
     fillLanguage(language, header.language);
     ensureValue(speed, header.speed, header.speed === "" ? "Default" : header.speed);
     speed.value = header.speed;
-    paintInk(swaraColor, swaraSize, swaraFont, header.swara);
-    paintInk(lyricColor, lyricSize, lyricFont, header.lyric);
+    paintInk(swaraColor, swaraCustom, swaraSize, swaraFont, header.swara);
+    paintInk(lyricColor, lyricCustom, lyricSize, lyricFont, header.lyric);
+    showScale(header.raga);
   }
 
   function readForm(): ScoreHeader {
@@ -137,30 +169,232 @@ export function mountHeaderPanel(opts: {
       tala: tala.value.trim(),
       language: language.value.trim(),
       speed: speed.value.trim(),
-      swara: readInk(swaraColor, swaraSize, swaraFont),
-      lyric: readInk(lyricColor, lyricSize, lyricFont),
+      swara: readInk(swaraColor, swaraCustom, swaraSize, swaraFont),
+      lyric: readInk(lyricColor, lyricCustom, lyricSize, lyricFont),
     };
   }
 
-  for (const input of [title, composer, raga]) {
+  function showScale(name: string): void {
+    const trimmed = name.trim();
+    if (trimmed === "") {
+      scaleMeta.textContent = "Type a raga name to see its ārohaṇam and avarohaṇam.";
+      setText(aro, "");
+      setText(ava, "");
+      melField.hidden = true;
+      preview.textContent = "";
+      return;
+    }
+    const scale = scaleForName(trimmed);
+    if (scale == null) {
+      const parent = melakartaName(Number(melSelect.value));
+      scaleMeta.textContent = parent
+        ? `“${trimmed}” is not in the catalogue. It will be added under ${parent}.`
+        : `“${trimmed}” is not in the catalogue. Choose a parent mēḷakarta, then approve.`;
+      melField.hidden = false;
+      refreshPreview();
+      return;
+    }
+    melField.hidden = true;
+    const parent = melakartaName(scale.melakarta) ?? String(scale.melakarta);
+    const kind =
+      scale.kind === "MELAKARTA" ? "Mēḷakarta" : scale.kind === "DWIJA" ? "Dwi-madhyama" : "Janya";
+    scaleMeta.textContent =
+      scale.kind === "MELAKARTA"
+        ? `${kind} ${scale.melakarta} · ${parent}`
+        : `${kind} · mēḷakarta ${scale.melakarta} ${parent}`;
+    if (document.activeElement !== aro) aro.value = scale.aro;
+    if (document.activeElement !== ava) ava.value = scale.ava;
+    refreshPreview();
+  }
+
+  function refreshPreview(): void {
+    const scale = scaleForName(raga.value);
+    const mel = scale?.melakarta ?? Number(melSelect.value);
+    const line = previewAroAva(mel, aro.value, ava.value);
+    preview.textContent = line ?? "";
+  }
+
+  function closeMenu(): void {
+    ragaMenu.hidden = true;
+    ragaMenu.innerHTML = "";
+    raga.setAttribute("aria-expanded", "false");
+    raga.removeAttribute("aria-activedescendant");
+    menuIndex = -1;
+  }
+
+  function placeMenu(): void {
+    const rect = raga.getBoundingClientRect();
+    ragaMenu.style.left = `${rect.left}px`;
+    ragaMenu.style.top = `${rect.bottom + 4}px`;
+    ragaMenu.style.width = `${Math.min(Math.max(rect.width, 320), window.innerWidth - 16)}px`;
+  }
+
+  function setMenuActive(index: number): void {
+    const items = [...ragaMenu.querySelectorAll<HTMLElement>('[role="option"]')];
+    if (items.length === 0) return;
+    menuIndex = (index + items.length) % items.length;
+    items.forEach((item, i) => {
+      const on = i === menuIndex;
+      item.setAttribute("aria-selected", on ? "true" : "false");
+      if (on) {
+        raga.setAttribute("aria-activedescendant", item.id);
+        item.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  function openMenu(hits: RagaHit[]): void {
+    ragaMenu.innerHTML = "";
+    if (hits.length === 0) {
+      closeMenu();
+      return;
+    }
+    hits.forEach((hit, i) => {
+      const li = document.createElement("li");
+      li.id = `hdr-raga-opt-${i}`;
+      li.setAttribute("role", "option");
+      li.dataset.name = hit.name;
+      const label = document.createElement("span");
+      label.className = "raga-hit-name";
+      label.textContent = hit.name;
+      const meta = document.createElement("span");
+      meta.className = "raga-hit-meta";
+      const parent = melakartaName(hit.melakarta) ?? String(hit.melakarta);
+      const kind = hit.kind === "MELAKARTA" ? "Mēḷakarta" : hit.kind === "DWIJA" ? "Dwi-madhyama" : "Janya";
+      meta.textContent = hit.kind === "MELAKARTA" ? `${kind} ${hit.melakarta}` : `${kind} · ${parent}`;
+      li.append(label, meta);
+      li.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        chooseRaga(hit.name);
+      });
+      ragaMenu.appendChild(li);
+    });
+    ragaMenu.hidden = false;
+    raga.setAttribute("aria-expanded", "true");
+    placeMenu();
+    setMenuActive(0);
+  }
+
+  function chooseRaga(name: string): void {
+    raga.value = name;
+    closeMenu();
+    scaleDirty = false;
+    showScale(name);
+    commit();
+  }
+
+  function typedHits(): void {
+    const q = raga.value.trim();
+    if (q === "") {
+      closeMenu();
+      showScale("");
+      return;
+    }
+    const hits = searchRagas(q, 8);
+    openMenu(hits);
+    if (scaleDirty) return;
+    if (scaleForName(q) != null || hits.length === 0) showScale(q);
+  }
+
+  async function approveScale(): Promise<void> {
+    const name = raga.value.trim();
+    if (name === "") {
+      opts.onScaleError?.("Type a raga name first.");
+      return;
+    }
+    const known = scaleForName(name);
+    const mel = known?.melakarta ?? Number(melSelect.value);
+    if (!Number.isInteger(mel) || mel < 1 || mel > 72) {
+      opts.onScaleError?.("Choose a parent mēḷakarta (1–72).");
+      return;
+    }
+    commit();
+    let result: ScaleApproval;
+    try {
+      result = applyCorrection(name, mel, aro.value, ava.value, known?.dwija ?? false);
+    } catch (err) {
+      opts.onScaleError?.(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    scaleDirty = false;
+    showScale(name);
+    const filed = await registerCorrection(result);
+    opts.onScaleApproved?.({ name: result.name, filed, removed: result.removed });
+  }
+
+  for (const input of [title, composer]) {
     input.addEventListener("input", schedule);
     input.addEventListener("change", commit);
   }
-  for (const select of [tala, language, speed, swaraSize, lyricSize, swaraFont, lyricFont]) {
-    select.addEventListener("change", commit);
-  }
-  for (const group of [swaraColor, lyricColor]) {
-    group.addEventListener("click", (ev) => {
-      const button = (ev.target as HTMLElement).closest<HTMLButtonElement>("button.swatch");
-      if (!button || !group.contains(button)) return;
-      selectSwatch(group, button.dataset.color ?? "");
+  raga.addEventListener("input", () => {
+    typedHits();
+  });
+  raga.addEventListener("change", () => {
+    if (!scaleDirty) showScale(raga.value);
+    commit();
+  });
+  raga.addEventListener("keydown", (ev) => {
+    if (ragaMenu.hidden) {
+      if (ev.key === "ArrowDown") {
+        openMenu(searchRagas(raga.value.trim(), 8));
+        ev.preventDefault();
+      }
+      return;
+    }
+    if (ev.key === "ArrowDown") {
+      setMenuActive(menuIndex + 1);
+      ev.preventDefault();
+    } else if (ev.key === "ArrowUp") {
+      setMenuActive(menuIndex - 1);
+      ev.preventDefault();
+    } else if (ev.key === "Enter") {
+      const picked = ragaMenu.querySelector<HTMLElement>('[aria-selected="true"]')?.dataset.name;
+      if (picked) {
+        chooseRaga(picked);
+        ev.preventDefault();
+      }
+    } else if (ev.key === "Escape") {
+      closeMenu();
+      ev.preventDefault();
+    }
+  });
+  raga.addEventListener("blur", () => {
+    window.setTimeout(() => closeMenu(), 0);
+  });
+  document.addEventListener(
+    "scroll",
+    () => {
+      if (!ragaMenu.hidden) placeMenu();
+    },
+    true,
+  );
+  window.addEventListener("resize", () => {
+    if (!ragaMenu.hidden) placeMenu();
+  });
+
+  for (const select of [tala, language, speed, swaraSize, lyricSize, swaraFont, lyricFont, swaraColor, lyricColor]) {
+    select.addEventListener("change", () => {
+      if (select === swaraColor) syncCustom(swaraColor, swaraCustom);
+      if (select === lyricColor) syncCustom(lyricColor, lyricCustom);
       commit();
     });
-    group.querySelector<HTMLInputElement>('input[type="color"]')!.addEventListener("input", () => {
-      markCustom(group);
-      schedule();
+  }
+  for (const custom of [swaraCustom, lyricCustom]) {
+    custom.addEventListener("input", schedule);
+    custom.addEventListener("change", commit);
+  }
+  for (const input of [aro, ava]) {
+    input.addEventListener("input", () => {
+      scaleDirty = true;
+      refreshPreview();
     });
   }
+  melSelect.addEventListener("change", () => {
+    if (scaleForName(raga.value) == null) showScale(raga.value);
+  });
+  approve.addEventListener("click", () => {
+    void approveScale();
+  });
 
   panel.addEventListener("focusout", () => {
     window.setTimeout(() => {
@@ -192,6 +426,26 @@ export function mountHeaderPanel(opts: {
   return { sync: () => sync(false) };
 }
 
+async function registerCorrection(result: ScaleApproval): Promise<boolean> {
+  try {
+    const res = await fetch(new URL("__cmnt/raga-correction", document.baseURI), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: result.name,
+        melakarta: result.melakarta,
+        aro: result.aro,
+        ava: result.ava,
+        dwija: result.dwija,
+        remove: result.removed,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 function readOpen(): boolean {
   try {
     return localStorage.getItem(OPEN_KEY) !== "0";
@@ -203,16 +457,6 @@ function readOpen(): boolean {
 function setText(input: HTMLInputElement, value: string): void {
   if (document.activeElement === input) return;
   if (input.value !== value) input.value = value;
-}
-
-function fillRagaList(list: HTMLDataListElement): void {
-  list.innerHTML = "";
-  for (const name of MELAKARTA_NAMES) {
-    if (name == null || name === "") continue;
-    const opt = document.createElement("option");
-    opt.value = name;
-    list.appendChild(opt);
-  }
 }
 
 function fillTala(select: HTMLSelectElement, raw: string): void {
@@ -249,6 +493,23 @@ function fillChoice(select: HTMLSelectElement, options: [string, string][]): voi
   replaceOptions(select, options);
 }
 
+function fillColors(select: HTMLSelectElement): void {
+  replaceOptions(
+    select,
+    COLORS.map((c) => [c.value, c.label]),
+  );
+}
+
+function fillMelakarta(select: HTMLSelectElement): void {
+  const options: [string, string][] = [];
+  for (let i = 1; i <= 72; i++) {
+    const name = MELAKARTA_NAMES[i];
+    if (name == null || name === "") continue;
+    options.push([String(i), `${i} · ${name}`]);
+  }
+  replaceOptions(select, options);
+}
+
 function ensureValue(select: HTMLSelectElement, value: string, label: string): void {
   if (value === "" || [...select.options].some((o) => o.value === value)) return;
   const opt = document.createElement("option");
@@ -267,32 +528,14 @@ function replaceOptions(select: HTMLSelectElement, options: [string, string][]):
   }
 }
 
-function buildSwatches(group: HTMLElement, kind: string): void {
-  group.innerHTML = "";
-  for (const sw of SWATCHES) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = sw.color === "" ? "swatch swatch-default" : "swatch";
-    button.dataset.color = sw.color;
-    button.title = sw.label;
-    button.setAttribute("aria-label", `${kind} ${sw.label}`);
-    button.setAttribute("aria-pressed", sw.color === "" ? "true" : "false");
-    if (sw.hex) button.style.setProperty("--swatch", sw.hex);
-    group.appendChild(button);
-  }
-  const custom = document.createElement("label");
-  custom.className = "swatch swatch-custom";
-  custom.title = "Custom color";
-  const input = document.createElement("input");
-  input.type = "color";
-  input.value = "#1d4ed8";
-  input.setAttribute("aria-label", `Custom ${kind.toLowerCase()} color`);
-  custom.appendChild(input);
-  group.appendChild(custom);
-}
-
-function paintInk(group: HTMLElement, size: HTMLSelectElement, font: HTMLSelectElement, ink: InkStyle): void {
-  selectSwatch(group, ink.color);
+function paintInk(
+  color: HTMLSelectElement,
+  custom: HTMLInputElement,
+  size: HTMLSelectElement,
+  font: HTMLSelectElement,
+  ink: InkStyle,
+): void {
+  paintColor(color, custom, ink.color);
   if (document.activeElement !== size) {
     ensureValue(size, ink.size, ink.size);
     size.value = ink.size;
@@ -303,49 +546,53 @@ function paintInk(group: HTMLElement, size: HTMLSelectElement, font: HTMLSelectE
   }
 }
 
-function readInk(group: HTMLElement, size: HTMLSelectElement, font: HTMLSelectElement): InkStyle {
+function readInk(
+  color: HTMLSelectElement,
+  custom: HTMLInputElement,
+  size: HTMLSelectElement,
+  font: HTMLSelectElement,
+): InkStyle {
   return {
-    color: currentColor(group),
+    color: readColor(color, custom),
     size: size.value.trim(),
     font: font.value.trim(),
   };
 }
 
-function currentColor(group: HTMLElement): string {
-  const custom = group.querySelector<HTMLElement>(".swatch-custom");
-  if (custom?.classList.contains("is-selected")) {
-    return group.querySelector<HTMLInputElement>('input[type="color"]')!.value.toLowerCase();
-  }
-  const pressed = group.querySelector<HTMLButtonElement>('button.swatch[aria-pressed="true"]');
-  return pressed?.dataset.color ?? "";
+function readColor(select: HTMLSelectElement, custom: HTMLInputElement): string {
+  if (select.value === "custom") return custom.value.toLowerCase();
+  return select.value;
 }
 
-function selectSwatch(group: HTMLElement, color: string): void {
-  const wanted = color.toLowerCase() === "grey" ? "gray" : color.toLowerCase();
-  let matched = false;
-  for (const button of group.querySelectorAll<HTMLButtonElement>("button.swatch")) {
-    const on = (button.dataset.color ?? "").toLowerCase() === wanted;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    if (on) matched = true;
-  }
-  const custom = group.querySelector<HTMLElement>(".swatch-custom")!;
-  const input = group.querySelector<HTMLInputElement>('input[type="color"]')!;
-  if (!matched && color.trim() !== "") {
-    const hex = toHex(color);
-    if (hex) input.value = hex;
-    custom.classList.add("is-selected");
+function paintColor(select: HTMLSelectElement, custom: HTMLInputElement, color: string): void {
+  if (document.activeElement === select || document.activeElement === custom) return;
+  const wanted = color.toLowerCase() === "grey" ? "gray" : color.trim().toLowerCase();
+  if (wanted === "") {
+    select.value = "";
+    custom.hidden = true;
     return;
   }
-  custom.classList.remove("is-selected");
-  const named = NAMED_HEX[wanted];
-  if (named) input.value = named;
+  const known = [...select.options].some((o) => o.value === wanted && wanted !== "custom");
+  if (known) {
+    select.value = wanted;
+    custom.hidden = true;
+    const hex = NAMED_HEX[wanted];
+    if (hex) custom.value = hex;
+    return;
+  }
+  ensureValue(select, "custom", "Custom…");
+  select.value = "custom";
+  custom.hidden = false;
+  const hex = toHex(wanted);
+  if (hex) custom.value = hex;
 }
 
-function markCustom(group: HTMLElement): void {
-  for (const button of group.querySelectorAll<HTMLButtonElement>("button.swatch")) {
-    button.setAttribute("aria-pressed", "false");
+function syncCustom(select: HTMLSelectElement, custom: HTMLInputElement): void {
+  custom.hidden = select.value !== "custom";
+  if (select.value !== "custom" && select.value !== "") {
+    const hex = NAMED_HEX[select.value];
+    if (hex) custom.value = hex;
   }
-  group.querySelector<HTMLElement>(".swatch-custom")!.classList.add("is-selected");
 }
 
 function toHex(color: string): string | null {

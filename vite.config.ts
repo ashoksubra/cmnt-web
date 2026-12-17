@@ -1,9 +1,97 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const ragasTablesVite = resolve(root, "src/core/ragasTables.vite.ts");
+
+type CatalogueEntry = {
+  name: string;
+  melakarta: number;
+  aro: string;
+  ava: string;
+  dwija: boolean;
+};
+
+/** Dev-server only: Approve writes resources/ragas/corrections.json. */
+function ragaCorrectionWriter(): Plugin {
+  const file = resolve(root, "resources/ragas/corrections.json");
+  return {
+    name: "raga-correction-writer",
+    configureServer(server) {
+      server.middlewares.use("/__cmnt/raga-correction", (req, res) => {
+        if (req.method !== "POST") {
+          res.statusCode = 405;
+          res.end();
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        req.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 8192) {
+            res.statusCode = 413;
+            res.end();
+            req.destroy();
+          } else {
+            chunks.push(chunk);
+          }
+        });
+        req.on("end", () => {
+          if (res.writableEnded) return;
+          try {
+            const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+            const name = typeof body.name === "string" ? body.name.trim() : "";
+            if (name === "" || name.length > 80) throw new Error("name");
+            const key = name.toLowerCase().replace(/[^a-z]/g, "");
+            const doc = readCatalogue(file);
+            doc.entries = doc.entries.filter((entry) => entry.name.toLowerCase().replace(/[^a-z]/g, "") !== key);
+            if (body.remove !== true) {
+              const melakarta = typeof body.melakarta === "number" ? body.melakarta : Number.NaN;
+              const aro = typeof body.aro === "string" ? body.aro : "";
+              const ava = typeof body.ava === "string" ? body.ava : "";
+              if (!Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) throw new Error("melakarta");
+              if (!/^[SRGMPDNXY]+$/.test(aro) || !/^[SRGMPDNXY]+$/.test(ava)) throw new Error("scale");
+              doc.entries.push({ name, melakarta, aro, ava, dwija: body.dwija === true });
+              doc.entries.sort((a, b) => a.name.localeCompare(b.name));
+            }
+            writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
+            res.statusCode = 204;
+            res.end();
+          } catch {
+            res.statusCode = 400;
+            res.end();
+          }
+        });
+      });
+    },
+  };
+}
+
+function readCatalogue(file: string): { entries: CatalogueEntry[] } {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { entries?: unknown };
+    if (!Array.isArray(parsed.entries)) return { entries: [] };
+    const entries: CatalogueEntry[] = [];
+    for (const item of parsed.entries) {
+      if (item == null || typeof item !== "object") continue;
+      const o = item as Record<string, unknown>;
+      if (typeof o.name !== "string" || typeof o.melakarta !== "number") continue;
+      if (typeof o.aro !== "string" || typeof o.ava !== "string") continue;
+      entries.push({
+        name: o.name,
+        melakarta: o.melakarta,
+        aro: o.aro,
+        ava: o.ava,
+        dwija: o.dwija === true,
+      });
+    }
+    return { entries };
+  } catch {
+    return { entries: [] };
+  }
+}
 
 function ragasTablesBrowserPlugin(): Plugin {
   return {
@@ -28,7 +116,7 @@ export default defineConfig({
   root: "web",
   base: "./",
   publicDir: false,
-  plugins: [ragasTablesBrowserPlugin()],
+  plugins: [ragasTablesBrowserPlugin(), ragaCorrectionWriter()],
   resolve: {
     alias: {
       "@cmnt": resolve(root, "src"),
@@ -37,6 +125,10 @@ export default defineConfig({
   server: {
     fs: {
       allow: [root],
+    },
+    watch: {
+      // Approve writes this file. Reloading would discard the open song.
+      ignored: ["**/resources/ragas/corrections.json"],
     },
   },
   build: {

@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   applyCorrection,
   dwijaCount,
+  headingAroAva,
   janyaCount,
   janyaAroAva,
   janyaForName,
   lookupAny,
   melakartaAroAva,
   melakartaNumberForName,
+  scaleForName,
+  searchRagas,
 } from "@cmnt/core/Ragas";
 
 describe("Ragas", () => {
@@ -55,9 +58,29 @@ describe("Ragas", () => {
     expect(j!.aro).toBe("SRGPNS");
     expect(j!.ava).toBe("SNDPGRS");
     expect(janyaAroAva(j!)!).toContain("D₂");
-    expect(() => applyCorrection("Kalyani", 65, "S R G M P D N S", "S N D P M G R S", false)).toThrow(
-      /melakarta/i,
-    );
+  });
+
+  it("searchRagas narrows by the letters typed", () => {
+    expect(searchRagas("")).toEqual([]);
+    const hits = searchRagas("purnachandrika", 8);
+    expect(hits.some((h) => h.name === "Purnachandrika")).toBe(true);
+    expect(hits.length).toBeLessThanOrEqual(8);
+    expect(searchRagas("purna", 8).every((h) => h.name.toLowerCase().replace(/[^a-z]/g, "").includes("purna"))).toBe(true);
+    const kalyani = searchRagas("kalyani", 4);
+    expect(kalyani[0]?.name).toBe("Kalyani");
+    expect(kalyani[0]?.kind).toBe("MELAKARTA");
+    expect(searchRagas("hamsadhwani", 4).some((h) => h.name === "Hamsadwani")).toBe(true);
+  });
+
+  it("approving a melakarta scale replaces the formula line", () => {
+    expect(headingAroAva("Kalyani")).toBe(melakartaAroAva(65));
+    const approved = applyCorrection("Kalyani", 65, "S R G P N S", "S N P G R S", false);
+    expect(approved.removed).toBe(false);
+    expect(headingAroAva("Kalyani")).not.toContain("M");
+    expect(scaleForName("Kalyani")?.aro).toBe("S R G P N S");
+    const cleared = applyCorrection("Kalyani", 65, "S R G M P D N S", "S N D P M G R S", false);
+    expect(cleared.removed).toBe(true);
+    expect(headingAroAva("Kalyani")).toBe(melakartaAroAva(65));
   });
 
   it("applyCorrection overrides a bundled janya Aro/Ava", () => {

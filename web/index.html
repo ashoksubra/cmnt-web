@@ -159,7 +159,7 @@
           <form method="dialog" id="edit-raga-form" class="edit-raga-form">
             <h2>Edit raga (Aro / Ava)</h2>
             <p class="edit-raga-hint">
-              Corrects a wrong bundled ārōhana/avarōhana (or adds a missing janya). The score updates immediately and the fix is kept in this browser. The 72 mēḷakartas use a fixed formula and cannot be edited.
+              Corrects a bundled ārohaṇam/avarohaṇam, including a mēḷakarta whose formula line is wrong for that name. The score updates immediately. Approve keeps the scale in this browser, and a local studio also writes it into the raga catalogue.
               Type notes as <code>S R G M P D N</code> (use <code>M1</code>/<code>M2</code> for dwi-madhyama). Spaces optional.
             </p>
             <label class="field">
@@ -202,7 +202,7 @@
           <div class="header-panel-bar">
             <div class="header-panel-intro">
               <h2>Score</h2>
-              <p class="header-panel-note">Krithi, raga, tala, and ink. Written into the YAML header.</p>
+              <p class="header-panel-note">Krithi, raga, tala, and ink. Type a raga to pick it, then approve its scale.</p>
             </div>
             <button
               type="button"
@@ -224,10 +224,20 @@
                 <span>Composer</span>
                 <input id="hdr-composer" type="text" autocomplete="off" spellcheck="false" placeholder="Composer" />
               </label>
-              <label class="field">
+              <label class="field raga-field">
                 <span>Raga</span>
-                <input id="hdr-raga" type="text" list="hdr-raga-list" autocomplete="off" spellcheck="false" placeholder="Catalogue name" />
-                <datalist id="hdr-raga-list"></datalist>
+                <input
+                  id="hdr-raga"
+                  type="text"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded="false"
+                  aria-controls="hdr-raga-menu"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Type to pick a raga"
+                />
+                <ul id="hdr-raga-menu" class="raga-menu" role="listbox" hidden></ul>
               </label>
               <label class="field">
                 <span>Tala</span>
@@ -242,16 +252,37 @@
                 <select id="hdr-speed" title="Notation density 0 / 1 / 2. Playback tempo stays on Play."></select>
               </label>
             </div>
+            <div id="hdr-scale" class="scale-row">
+              <p id="hdr-scale-meta" class="scale-meta">Type a raga name to see its ārohaṇam and avarohaṇam.</p>
+              <label class="field">
+                <span>Arohana</span>
+                <input id="hdr-aro" type="text" spellcheck="false" autocomplete="off" placeholder="S R G P N S" />
+              </label>
+              <label class="field">
+                <span>Avarohana</span>
+                <input id="hdr-ava" type="text" spellcheck="false" autocomplete="off" placeholder="S N P G R S" />
+              </label>
+              <button type="button" id="hdr-approve-scale" class="scale-approve">Approve</button>
+              <label class="field scale-mel" id="hdr-scale-mel-field" hidden>
+                <span>Melakarta</span>
+                <select id="hdr-scale-mel" aria-label="Parent melakarta"></select>
+              </label>
+              <p id="hdr-scale-preview" class="scale-preview"></p>
+            </div>
             <div class="ink-grid">
               <fieldset class="ink-card">
                 <legend>Notes</legend>
                 <div class="ink-controls">
-                  <div class="swatches" id="hdr-swara-color" role="radiogroup" aria-label="Note color"></div>
-                  <label class="field field-mini">
+                  <label class="field field-color">
+                    <span>Color</span>
+                    <select id="hdr-swara-color" aria-label="Note color"></select>
+                  </label>
+                  <input id="hdr-swara-custom" class="ink-custom" type="color" value="#1d4ed8" hidden aria-label="Custom note color" />
+                  <label class="field field-size">
                     <span>Size</span>
                     <select id="hdr-swara-size" aria-label="Note size"></select>
                   </label>
-                  <label class="field field-mini">
+                  <label class="field field-font">
                     <span>Font</span>
                     <select id="hdr-swara-font" aria-label="Note font"></select>
                   </label>
@@ -260,12 +291,16 @@
               <fieldset class="ink-card">
                 <legend>Lyrics</legend>
                 <div class="ink-controls">
-                  <div class="swatches" id="hdr-lyric-color" role="radiogroup" aria-label="Lyric color"></div>
-                  <label class="field field-mini">
+                  <label class="field field-color">
+                    <span>Color</span>
+                    <select id="hdr-lyric-color" aria-label="Lyric color"></select>
+                  </label>
+                  <input id="hdr-lyric-custom" class="ink-custom" type="color" value="#1d4ed8" hidden aria-label="Custom lyric color" />
+                  <label class="field field-size">
                     <span>Size</span>
                     <select id="hdr-lyric-size" aria-label="Lyric size"></select>
                   </label>
-                  <label class="field field-mini">
+                  <label class="field field-font">
                     <span>Font</span>
                     <select id="hdr-lyric-font" aria-label="Lyric font"></select>
                   </label>

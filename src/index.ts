@@ -80,13 +80,17 @@ export {
   janyaCount,
   dwijaCount,
   lookupAny,
+  searchRagas,
+  headingAroAva,
+  scaleForName,
+  previewAroAva,
   encodeUserSequence,
   decodeForEditing,
   applyCorrection,
   correctionsLoadedCount,
   MELAKARTA_NAMES,
 } from "./core/Ragas.js";
-export type { JanyaRaga, RagaKind, RagaLookup } from "./core/Ragas.js";
+export type { JanyaRaga, RagaKind, RagaLookup, RagaHit, RagaScale, ScaleApproval } from "./core/Ragas.js";
 export { melakartaVariantNumbers, melakartaVariants, VARIANT_SEMITONE } from "./core/Melakarta.js";
 export {
   planNotes,
