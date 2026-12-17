@@ -656,6 +656,11 @@ body {
   display: none;
 }
 
+.scale-mel select:disabled {
+  background: #f8fafc;
+  color: #334155;
+}
+
 .scale-approve {
   font-size: 12px;
   font-weight: 600;
