@@ -31,6 +31,7 @@ describe("readScoreHeader", () => {
     expect(header.title).toBe("Sangkha cakra gadA pANim");
     expect(header.composer).toBe("muddu swAmi dIkshitar");
     expect(header.raga).toBe("Purnachandrika");
+    expect(header.melakarta).toBe("");
     expect(header.tala).toBe("rupaka");
     expect(header.language).toBe("Tamil:granthasa");
     expect(header.speed).toBe("0");
@@ -51,6 +52,17 @@ describe("applyScoreHeader", () => {
     expect(out).not.toMatch(/^Tala:/m);
     expect(out).not.toMatch(/^Heading:/m);
     expect(out).not.toMatch(/^DefaultSpeed:/m);
+
+    header.raga = "Bahudari";
+    header.melakarta = "15";
+    const withMel = applyScoreHeader(text, header);
+    expect(withMel).toContain("melakarta: 15");
+    expect(withMel).toContain("raga: Bahudari");
+    const headed = parse(withMel);
+    expect(headed.melakarta).toBe(15);
+    const ragam = headings(withMel).find((h) => h.role === "ragamTalam");
+    expect(ragam?.text).toContain("Bahudari (15)");
+    expect(ragam?.text).toContain("D₁");
 
     const song = parse(out);
     expect(song.tala.name).toBe("Adi");

@@ -251,6 +251,26 @@ class Parser {
     this.lyrics = [];
   }
 
+  /** Rewrites the raga clause after an explicit Melakarta: corrects the parent. */
+  private applyExplicitMelakarta(name: string, melakarta: number, lineNo: number): void {
+    const own = Ragas.melakartaNumberForName(name);
+    const shown = own ?? melakarta;
+    const dwija = own === null ? Ragas.dwijaForName(name) : null;
+    const janya = own === null && dwija === null ? Ragas.janyaForName(name) : null;
+    const displayName =
+      own !== null
+        ? (Ragas.melakartaName(own) ?? name)
+        : dwija !== null
+          ? dwija.name
+          : janya !== null
+            ? janya.name
+            : name;
+    const aroText = Ragas.headingAroAva(name, shown);
+    this.pendingAroAvaText = aroText;
+    this.pendingRagamClause = `Ragam : ${displayName} (${shown})`;
+    this.updateRagamTalamHeading(lineNo);
+  }
+
   /** Builds or patches the single combined "Ragam : X (mel)     Talam : Y (angas)"
    *  heading line, plus an Aro/Ava line beneath it when raga info is available.
    *  Called from both the Tala: and Raagam:/Melakarta: handlers, whichever runs
@@ -804,13 +824,17 @@ class Parser {
         if (n < 1 || n > 72) {
           throw new ParseException(`invalid Melakarta number '${keyval}' (must be 1-72)`, lineNo);
         }
-        if (song.ragaName !== null && song.melakarta !== null && song.melakarta !== n) {
+        const own = song.ragaName == null ? null : Ragas.melakartaNumberForName(song.ragaName);
+        if (own !== null && own !== n) {
           throw new ParseException(
-            `Melakarta: ${n} contradicts the earlier Raagam: ${song.ragaName}, which belongs to Melakarta ${song.melakarta} -- remove one or fix the mismatch`,
+            `Melakarta: ${n} contradicts Raagam: ${song.ragaName}, which is mēḷakarta ${own} (${Ragas.melakartaName(own)})`,
             lineNo,
           );
         }
-        song.melakarta = n;
+        // An explicit number is the parent for this song. It replaces a catalogue
+        // parent that the raga name filled in, so a wrong mēḷa can be corrected.
+        song.melakarta = own ?? n;
+        if (song.ragaName != null) this.applyExplicitMelakarta(song.ragaName, song.melakarta, lineNo);
         continue;
       }
 
@@ -871,38 +895,35 @@ class Parser {
         const dwija = number === null ? Ragas.dwijaForName(name) : null;
         const janya = number === null && dwija === null ? Ragas.janyaForName(name) : null;
         const resolvedMelakarta = number !== null ? number : dwija !== null ? dwija.melakarta : janya !== null ? janya.melakarta : null;
-        // If a Melakarta: directive already set a different number, this Raagam:
-        // contradicts it -- flag it clearly rather than silently picking one.
-        if (resolvedMelakarta !== null && song.melakarta !== null && song.melakarta !== resolvedMelakarta) {
-          throw new ParseException(
-            `Raagam: ${name} belongs to Melakarta ${resolvedMelakarta} (${Ragas.melakartaName(resolvedMelakarta)}), but Melakarta: ${song.melakarta} was already set -- remove one or fix the mismatch`,
-            lineNo,
-          );
-        }
         let displayName: string;
         if (number !== null) {
+          if (song.melakarta !== null && song.melakarta !== number) {
+            throw new ParseException(
+              `Raagam: ${name} is mēḷakarta ${number} (${Ragas.melakartaName(number)}), but Melakarta: ${song.melakarta} was already set`,
+              lineNo,
+            );
+          }
           song.melakarta = number;
           displayName = Ragas.melakartaName(number) ?? name;
         } else if (dwija !== null) {
           // Dwi-madhyama (both M1 and M2) scale -- playback can only use one
           // fixed madhyama per song for now, so this sets the parent melakarta
           // (M1's pitch is what Play uses); the *displayed* Aro/Ava correctly
-          // shows both madhyamas either way.
-          song.melakarta = dwija.melakarta;
+          // shows both madhyamas either way. An earlier Melakarta: is the
+          // song's chosen parent and wins over the catalogue.
+          if (song.melakarta === null) song.melakarta = dwija.melakarta;
           displayName = dwija.name;
         } else if (janya !== null) {
-          song.melakarta = janya.melakarta;
+          if (song.melakarta === null) song.melakarta = janya.melakarta;
           displayName = janya.name;
         } else {
-          // Not recognized (name not in the melakarta, dwi-madhyama, or bundled
-          // janya table) -- still show the name; playback falls back to the
-          // standard major-scale variants until an Aro/Ava spec or a recognized
-          // Melakarta:/Raagam: name says otherwise.
+          // Not recognized. An earlier Melakarta: still names the parent.
           displayName = name;
         }
-        const aroText = Ragas.headingAroAva(name);
+        const shown = song.melakarta;
+        const aroText = Ragas.headingAroAva(name, shown ?? undefined);
         if (aroText !== null) this.pendingAroAvaText = aroText;
-        this.pendingRagamClause = `Ragam : ${displayName}${resolvedMelakarta !== null ? ` (${resolvedMelakarta})` : ""}`;
+        this.pendingRagamClause = `Ragam : ${displayName}${shown !== null ? ` (${shown})` : ""}`;
         this.updateRagamTalamHeading(lineNo);
         continue;
       }

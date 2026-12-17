@@ -161,7 +161,7 @@ export function mountHeaderPanel(opts: {
     speed.value = header.speed;
     paintInk(swaraColor, swaraCustom, swaraSize, swaraFont, header.swara);
     paintInk(lyricColor, lyricCustom, lyricSize, lyricFont, header.lyric);
-    showScale(header.raga);
+    showScale(header.raga, header.melakarta);
   }
 
   function readForm(): ScoreHeader {
@@ -169,6 +169,7 @@ export function mountHeaderPanel(opts: {
       title: title.value.trim(),
       composer: composer.value.trim(),
       raga: raga.value.trim(),
+      melakarta: headerMelakarta(),
       tala: tala.value.trim(),
       language: language.value.trim(),
       speed: speed.value.trim(),
@@ -192,7 +193,19 @@ export function mountHeaderPanel(opts: {
     return Number.isInteger(n) && n >= 1 && n <= 72 ? n : 0;
   }
 
-  function showScale(name: string): void {
+  /** Written into the score only when it differs from the catalogue parent. */
+  function headerMelakarta(): string {
+    const name = raga.value.trim();
+    if (name === "" || melField.hidden) return "";
+    const chosen = chosenMelakarta();
+    if (chosen < 1) return "";
+    const scale = scaleForName(name);
+    if (scale?.kind === "MELAKARTA") return "";
+    if (scale != null && scale.melakarta === chosen) return "";
+    return String(chosen);
+  }
+
+  function showScale(name: string, explicitMel?: string): void {
     const trimmed = name.trim();
     const ident = scaleIdentity(trimmed);
     const identChanged = ident !== boundScale;
@@ -208,12 +221,13 @@ export function mountHeaderPanel(opts: {
     }
     const scale = scaleForName(trimmed);
     melField.hidden = false;
+    const explicit = explicitMel != null && /^[1-9][0-9]?$/.test(explicitMel.trim()) ? explicitMel.trim() : "";
     if (scale?.kind === "MELAKARTA") {
       melSelect.disabled = true;
       if (identChanged) melSelect.value = String(scale.melakarta);
     } else {
       melSelect.disabled = false;
-      if (identChanged) melSelect.value = scale ? String(scale.melakarta) : "";
+      if (identChanged) melSelect.value = explicit !== "" ? explicit : scale ? String(scale.melakarta) : "";
     }
     if (identChanged && scale) {
       if (document.activeElement !== aro) aro.value = scale.aro;
@@ -427,6 +441,7 @@ export function mountHeaderPanel(opts: {
   }
   melSelect.addEventListener("change", () => {
     showScale(raga.value);
+    commit();
   });
   approve.addEventListener("click", () => {
     void approveScale();

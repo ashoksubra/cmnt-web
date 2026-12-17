@@ -521,16 +521,24 @@ export function searchRagas(query: string, limit = 8): RagaHit[] {
   return starts.concat(rest).slice(0, limit);
 }
 
-/** Score line for a raga name, including an approved replacement for a melakarta. */
-export function headingAroAva(name: string): string | null {
+/**
+ * Score line for a raga name, including an approved replacement for a melakarta.
+ * `parent` is a song's chosen mēḷakarta. It replaces the catalogue parent of a
+ * janya so the subscripts follow that choice. A mēḷakarta name keeps its own number.
+ */
+export function headingAroAva(name: string, parent?: number): string | null {
+  const chosen = parent != null && parent >= 1 && parent <= 72 ? parent : null;
+  const own = melakartaNumberForName(name);
   const over = MEL_OVERRIDE.get(normalize(name));
-  if (over != null) return janyaAroAva(over);
-  const mel = melakartaNumberForName(name);
-  if (mel !== null) return melakartaAroAva(mel);
+  if (own != null) {
+    if (over != null) return janyaAroAva(over);
+    return melakartaAroAva(own);
+  }
+  if (over != null) return janyaAroAva(chosen == null ? over : { ...over, melakarta: chosen });
   const dwija = dwijaForName(name);
-  if (dwija !== null) return dwijaAroAva(dwija);
+  if (dwija !== null) return dwijaAroAva(chosen == null ? dwija : { ...dwija, melakarta: chosen });
   const janya = janyaForName(name);
-  if (janya !== null) return janyaAroAva(janya);
+  if (janya !== null) return janyaAroAva(chosen == null ? janya : { ...janya, melakarta: chosen });
   return null;
 }
 
