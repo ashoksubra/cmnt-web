@@ -11,6 +11,8 @@ import {
   lookupAny,
   melakartaAroAva,
   melakartaNumberForName,
+  removeRaga,
+  renameRaga,
   scaleForName,
   searchRagas,
 } from "@cmnt/core/Ragas";
@@ -91,6 +93,32 @@ describe("Ragas", () => {
     expect(headingAroAva("Kalyani")).toBe(melakartaAroAva(65));
   });
 
+  it("lists Bahudari under Harikambhoji, and a song can choose another parent", () => {
+    const j = janyaForName("Bahudari");
+    expect(j?.melakarta).toBe(28);
+    expect(j?.aro).toBe("SGMPDNS");
+    const bundled = ragamHeading("Bahudari");
+    expect(bundled).toContain("Ragam : Bahudari (28)");
+    expect(bundled).toContain("D₂");
+    expect(bundled).toContain("N₂");
+    const song = parse(["Raagam: Bahudari", "Melakarta: 15", "Tala: Adi", "S: s", ""].join("\n"));
+    expect(song.melakarta).toBe(15);
+    const heading = song.parts.find((p): p is Heading => p instanceof Heading && p.role === "ragamTalam");
+    expect(heading?.text).toContain("Ragam : Bahudari (15)");
+    expect(heading?.text).toContain("D₁");
+    expect(heading?.text).toContain("N₃");
+    expect(heading?.text).not.toContain("D₂");
+  });
+
+  it("an explicit Melakarta rewrites a known janya's subscripts", () => {
+    const song = parse(["Raagam: Hamsadwani", "Melakarta: 15", "Tala: Adi", "S: s", ""].join("\n"));
+    expect(song.melakarta).toBe(15);
+    const heading = song.parts.find((p): p is Heading => p instanceof Heading && p.role === "ragamTalam");
+    expect(heading?.text).toContain("(15)");
+    expect(heading?.text).toContain("R₁");
+    expect(heading?.text).not.toContain("R₂");
+  });
+
   it("approve adds a new raga under the chosen melakarta", () => {
     const name = "BrowserNewRagaXYZ";
     const approved = applyCorrection(name, 15, "S R G P N S", "S N P G R S", false);
@@ -117,6 +145,23 @@ describe("Ragas", () => {
     applyCorrection("Hamsadwani", orig!.melakarta, orig!.aro, orig!.ava, false);
     expect(janyaForName("Hamsadwani")?.melakarta).toBe(29);
     expect(ragamHeading("Hamsadwani")).toContain("(29)");
+  });
+
+  it("renames a raga and can delete it from the catalogue", () => {
+    const orig = janyaForName("Bahudari");
+    expect(orig?.melakarta).toBe(28);
+    const renamed = renameRaga("Bahudari", "Bahudari Edited", 22, orig!.aro, orig!.ava, false);
+    expect(renamed.removed).toBe("Bahudari");
+    expect(janyaForName("Bahudari")).toBeNull();
+    expect(janyaForName("Bahudari Edited")?.melakarta).toBe(22);
+    expect(ragamHeading("Bahudari Edited")).toContain("(22)");
+    expect(() => removeRaga("Kalyani")).toThrow(/72/);
+    const gone = removeRaga("Bahudari Edited");
+    expect(gone.melakarta).toBe(22);
+    expect(scaleForName("Bahudari Edited")).toBeNull();
+    expect(scaleForName("Bahudari")).toBeNull();
+    applyCorrection("Bahudari", orig!.melakarta, orig!.aro, orig!.ava, false);
+    expect(janyaForName("Bahudari")?.melakarta).toBe(28);
   });
 
   it("applyCorrection overrides a bundled janya Aro/Ava", () => {

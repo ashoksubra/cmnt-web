@@ -2048,22 +2048,32 @@ syncHeaderPanel = mountHeaderPanel({
   getSource: () => sourceInput.value,
   setSource: writeHeaderText,
   onToggle: () => updateSyntaxHelp(),
-  onScaleApproved: ({ name, filed, removed, melakarta }) => {
+  onScaleApproved: ({ name, filed, removed, melakarta, action, previousName }) => {
     render();
     const parent = melakartaName(melakarta);
     const where = parent ? `mēḷakarta ${melakarta} ${parent}` : `mēḷakarta ${melakarta}`;
+    const renamed = previousName ? `“${previousName}” is now “${name}”. ` : "";
     if (removed) {
       setStatusOk(
         filed
-          ? `“${name}” is back to the bundled scale under ${where}, and the catalogue file was updated.`
-          : `“${name}” is back to the bundled scale under ${where} on this browser.`,
+          ? `${renamed}“${name}” is back to the bundled scale under ${where}, and the catalogue file was updated.`
+          : `${renamed}“${name}” is back to the bundled scale under ${where} on this browser.`,
       );
       return;
     }
+    const verb = action === "add" ? "Added" : "Saved";
     setStatusOk(
       filed
-        ? `Approved “${name}” under ${where}. It is in the raga catalogue.`
-        : `Approved “${name}” under ${where}. This browser keeps that scale.`,
+        ? `${renamed}${verb} “${name}” under ${where}. It is in the raga catalogue.`
+        : `${renamed}${verb} “${name}” under ${where}. This browser keeps that scale.`,
+    );
+  },
+  onRagaDeleted: ({ name, filed }) => {
+    render();
+    setStatusOk(
+      filed
+        ? `Deleted “${name}” and its mēḷakarta from the raga catalogue.`
+        : `Deleted “${name}” and its mēḷakarta on this browser.`,
     );
   },
   onScaleError: (message) => setStatusError(message),

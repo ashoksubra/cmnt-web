@@ -9,6 +9,8 @@ import {
   melakartaName,
   MELAKARTA_NAMES,
   previewAroAva,
+  removeRaga,
+  renameRaga,
   scaleForName,
   searchRagas,
   type RagaHit,
@@ -66,8 +68,16 @@ export function mountHeaderPanel(opts: {
   setSource: (text: string) => void;
   /** Panel open/closed changed. Used to yield room to the source tip. */
   onToggle?: () => void;
-  /** An arohana/avarohana was approved into the catalogue. */
-  onScaleApproved?: (info: { name: string; filed: boolean; removed: boolean; melakarta: number }) => void;
+  /** A raga was added or saved, including a rename. */
+  onScaleApproved?: (info: {
+    name: string;
+    filed: boolean;
+    removed: boolean;
+    melakarta: number;
+    action: "add" | "save";
+    previousName?: string;
+  }) => void;
+  onRagaDeleted?: (info: { name: string; filed: boolean }) => void;
   onScaleError?: (message: string) => void;
 }): HeaderPanelController {
   const panel = document.querySelector<HTMLElement>("#header-panel")!;
@@ -91,7 +101,9 @@ export function mountHeaderPanel(opts: {
   const scaleMeta = document.querySelector<HTMLElement>("#hdr-scale-meta")!;
   const aro = document.querySelector<HTMLInputElement>("#hdr-aro")!;
   const ava = document.querySelector<HTMLInputElement>("#hdr-ava")!;
-  const approve = document.querySelector<HTMLButtonElement>("#hdr-approve-scale")!;
+  const addBtn = document.querySelector<HTMLButtonElement>("#hdr-add-raga")!;
+  const saveBtn = document.querySelector<HTMLButtonElement>("#hdr-save-raga")!;
+  const deleteBtn = document.querySelector<HTMLButtonElement>("#hdr-delete-raga")!;
   const melField = document.querySelector<HTMLElement>("#hdr-scale-mel-field")!;
   const melSelect = document.querySelector<HTMLSelectElement>("#hdr-scale-mel")!;
   const preview = document.querySelector<HTMLElement>("#hdr-scale-preview")!;
@@ -116,6 +128,8 @@ export function mountHeaderPanel(opts: {
   let menuIndex = -1;
   /** Catalogue identity last copied into the melakarta menu. */
   let boundScale = "";
+  /** Catalogue name loaded into the form. Save renames this when the text changes. */
+  let editingName = "";
 
   function panelFocused(): boolean {
     return panel.contains(document.activeElement);
@@ -161,7 +175,9 @@ export function mountHeaderPanel(opts: {
     speed.value = header.speed;
     paintInk(swaraColor, swaraCustom, swaraSize, swaraFont, header.swara);
     paintInk(lyricColor, lyricCustom, lyricSize, lyricFont, header.lyric);
-    showScale(header.raga);
+    const known = scaleForName(header.raga);
+    editingName = known ? header.raga.trim() : "";
+    showScale(header.raga, header.melakarta);
   }
 
   function readForm(): ScoreHeader {
@@ -169,6 +185,7 @@ export function mountHeaderPanel(opts: {
       title: title.value.trim(),
       composer: composer.value.trim(),
       raga: raga.value.trim(),
+      melakarta: headerMelakarta(),
       tala: tala.value.trim(),
       language: language.value.trim(),
       speed: speed.value.trim(),
@@ -192,28 +209,50 @@ export function mountHeaderPanel(opts: {
     return Number.isInteger(n) && n >= 1 && n <= 72 ? n : 0;
   }
 
-  function showScale(name: string): void {
+  /** Written into the score only when it differs from the catalogue parent. */
+  function headerMelakarta(): string {
+    const name = raga.value.trim();
+    if (name === "" || melField.hidden) return "";
+    const chosen = chosenMelakarta();
+    if (chosen < 1) return "";
+    const scale = scaleForName(name);
+    if (scale?.kind === "MELAKARTA") return "";
+    if (scale != null && scale.melakarta === chosen) return "";
+    return String(chosen);
+  }
+
+  function showScale(name: string, explicitMel?: string): void {
     const trimmed = name.trim();
     const ident = scaleIdentity(trimmed);
     const identChanged = ident !== boundScale;
     if (identChanged) boundScale = ident;
     if (trimmed === "") {
+      editingName = "";
       scaleMeta.textContent = "Type a raga name to see its ārohaṇam and avarohaṇam.";
       setText(aro, "");
       setText(ava, "");
       melField.hidden = true;
       melSelect.disabled = false;
+      melSelect.value = "";
       preview.textContent = "";
+      updateActions();
       return;
     }
     const scale = scaleForName(trimmed);
+    const renaming =
+      scale == null &&
+      editingName !== "" &&
+      editingName.toLowerCase().replace(/[^a-z]/g, "") !== trimmed.toLowerCase().replace(/[^a-z]/g, "");
     melField.hidden = false;
+    const explicit = explicitMel != null && /^[1-9][0-9]?$/.test(explicitMel.trim()) ? explicitMel.trim() : "";
     if (scale?.kind === "MELAKARTA") {
       melSelect.disabled = true;
       if (identChanged) melSelect.value = String(scale.melakarta);
     } else {
       melSelect.disabled = false;
-      if (identChanged) melSelect.value = scale ? String(scale.melakarta) : "";
+      if (identChanged && !renaming) {
+        melSelect.value = explicit !== "" ? explicit : scale ? String(scale.melakarta) : "";
+      }
     }
     if (identChanged && scale) {
       if (document.activeElement !== aro) aro.value = scale.aro;
@@ -225,13 +264,37 @@ export function mountHeaderPanel(opts: {
       scaleMeta.textContent = `Mēḷakarta ${mel} · ${parent ?? scale.name}`;
     } else if (parent == null) {
       scaleMeta.textContent = "Choose the mēḷakarta. Its number is shown beside the raga, and its variants set R₁, R₂, and the rest.";
+    } else if (scale == null && renaming && parent != null) {
+      scaleMeta.textContent = `Renaming “${editingName}”. Save keeps it under mēḷakarta ${mel} ${parent}.`;
     } else if (scale == null) {
-      scaleMeta.textContent = `New raga. Approve adds it under mēḷakarta ${mel} ${parent}.`;
+      scaleMeta.textContent = `New raga. Add files it under mēḷakarta ${mel} ${parent}.`;
     } else {
       const kind = scale.kind === "DWIJA" ? "Dwi-madhyama" : "Janya";
       scaleMeta.textContent = `${kind} · mēḷakarta ${mel} ${parent}`;
     }
     refreshPreview();
+    updateActions();
+  }
+
+  function updateActions(): void {
+    const name = raga.value.trim();
+    const scale = name === "" ? null : scaleForName(name);
+    const renaming =
+      scale == null &&
+      editingName !== "" &&
+      name !== "" &&
+      editingName.toLowerCase().replace(/[^a-z]/g, "") !== name.toLowerCase().replace(/[^a-z]/g, "");
+    addBtn.disabled = name === "" || scale != null || renaming;
+    saveBtn.disabled = name === "" || (scale == null && editingName === "");
+    const target = editingName !== "" ? editingName : scale != null && scale.kind !== "MELAKARTA" ? name : "";
+    deleteBtn.disabled = target === "" || scaleForName(target)?.kind === "MELAKARTA";
+  }
+
+  function notesForSave(): { aro: string; ava: string } {
+    if (aro.value.trim() !== "" && ava.value.trim() !== "") return { aro: aro.value, ava: ava.value };
+    const scale = scaleForName(editingName || raga.value);
+    if (scale != null && aro.value.trim() === "" && ava.value.trim() === "") return { aro: scale.aro, ava: scale.ava };
+    return { aro: "S R G M P D N S", ava: "S N D P M G R S" };
   }
 
   function refreshPreview(): void {
@@ -307,6 +370,7 @@ export function mountHeaderPanel(opts: {
 
   function chooseRaga(name: string): void {
     raga.value = name;
+    editingName = name;
     closeMenu();
     scaleDirty = false;
     showScale(name);
@@ -322,30 +386,45 @@ export function mountHeaderPanel(opts: {
     }
     const hits = searchRagas(q, 8);
     openMenu(hits);
+    if (scaleForName(q) != null) editingName = q;
     if (scaleDirty) return;
     if (scaleForName(q) != null || hits.length === 0) showScale(q);
   }
 
-  async function approveScale(): Promise<void> {
+  function requireParent(): number | null {
+    const known = scaleForName(raga.value);
+    const mel = known?.kind === "MELAKARTA" ? known.melakarta : chosenMelakarta();
+    if (mel < 1 || mel > 72) {
+      opts.onScaleError?.("Choose the mēḷakarta this raga is derived from.");
+      return null;
+    }
+    return mel;
+  }
+
+  async function addRaga(): Promise<void> {
     const name = raga.value.trim();
     if (name === "") {
       opts.onScaleError?.("Type a raga name first.");
       return;
     }
-    const known = scaleForName(name);
-    const mel = known?.kind === "MELAKARTA" ? known.melakarta : chosenMelakarta();
-    if (mel < 1 || mel > 72) {
-      opts.onScaleError?.("Choose the mēḷakarta for this raga.");
+    if (scaleForName(name) != null) {
+      opts.onScaleError?.(`“${name}” is already in the catalogue. Save changes it, or Delete removes it.`);
       return;
     }
+    const mel = requireParent();
+    if (mel == null) return;
+    const notes = notesForSave();
+    if (aro.value.trim() === "") aro.value = notes.aro;
+    if (ava.value.trim() === "") ava.value = notes.ava;
     commit();
     let result: ScaleApproval;
     try {
-      result = applyCorrection(name, mel, aro.value, ava.value, known?.dwija ?? false);
+      result = applyCorrection(name, mel, notes.aro, notes.ava, false);
     } catch (err) {
       opts.onScaleError?.(err instanceof Error ? err.message : String(err));
       return;
     }
+    editingName = result.name;
     scaleDirty = false;
     boundScale = "";
     showScale(name);
@@ -355,7 +434,83 @@ export function mountHeaderPanel(opts: {
       filed,
       removed: result.removed,
       melakarta: result.melakarta,
+      action: "add",
     });
+  }
+
+  async function saveRaga(): Promise<void> {
+    const name = raga.value.trim();
+    if (name === "") {
+      opts.onScaleError?.("Type a raga name first.");
+      return;
+    }
+    const mel = requireParent();
+    if (mel == null) return;
+    const known = scaleForName(name);
+    const notes = notesForSave();
+    const renaming =
+      editingName !== "" &&
+      known?.kind !== "MELAKARTA" &&
+      editingName.toLowerCase().replace(/[^a-z]/g, "") !== name.toLowerCase().replace(/[^a-z]/g, "");
+    commit();
+    let result: ScaleApproval;
+    let previousName: string | undefined;
+    try {
+      if (renaming) {
+        const renamed = renameRaga(editingName, name, mel, notes.aro, notes.ava, known?.dwija ?? false);
+        result = renamed.saved;
+        previousName = renamed.removed ?? undefined;
+        if (renamed.removed) await registerRemoval(renamed.removed, renamed.bundled);
+      } else {
+        result = applyCorrection(name, mel, notes.aro, notes.ava, known?.dwija ?? false);
+      }
+    } catch (err) {
+      opts.onScaleError?.(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    editingName = result.name;
+    scaleDirty = false;
+    boundScale = "";
+    showScale(name);
+    const filed = await registerCorrection(result);
+    opts.onScaleApproved?.({
+      name: result.name,
+      filed,
+      removed: result.removed,
+      melakarta: result.melakarta,
+      action: "save",
+      previousName,
+    });
+  }
+
+  async function deleteRaga(): Promise<void> {
+    const target = (editingName || raga.value).trim();
+    if (target === "") {
+      opts.onScaleError?.("Type a raga name first.");
+      return;
+    }
+    if (scaleForName(target)?.kind === "MELAKARTA") {
+      opts.onScaleError?.("A mēḷakarta is one of the 72. It can't be deleted.");
+      return;
+    }
+    if (!window.confirm(`Delete “${target}” and its mēḷakarta from the raga list?`)) return;
+    let removed: { name: string; melakarta: number };
+    try {
+      removed = removeRaga(target);
+    } catch (err) {
+      opts.onScaleError?.(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    editingName = "";
+    raga.value = "";
+    aro.value = "";
+    ava.value = "";
+    melSelect.value = "";
+    boundScale = "";
+    showScale("");
+    commit();
+    const filed = await registerRemoval(removed.name, removed.bundled);
+    opts.onRagaDeleted?.({ name: removed.name, filed });
   }
 
   for (const input of [title, composer]) {
@@ -427,9 +582,16 @@ export function mountHeaderPanel(opts: {
   }
   melSelect.addEventListener("change", () => {
     showScale(raga.value);
+    commit();
   });
-  approve.addEventListener("click", () => {
-    void approveScale();
+  addBtn.addEventListener("click", () => {
+    void addRaga();
+  });
+  saveBtn.addEventListener("click", () => {
+    void saveRaga();
+  });
+  deleteBtn.addEventListener("click", () => {
+    void deleteRaga();
   });
 
   panel.addEventListener("focusout", () => {
@@ -463,18 +625,26 @@ export function mountHeaderPanel(opts: {
 }
 
 async function registerCorrection(result: ScaleApproval): Promise<boolean> {
+  return postCorrection({
+    name: result.name,
+    melakarta: result.melakarta,
+    aro: result.aro,
+    ava: result.ava,
+    dwija: result.dwija,
+    remove: result.removed,
+  });
+}
+
+async function registerRemoval(name: string, bundled: boolean): Promise<boolean> {
+  return postCorrection({ name, remove: true, deleted: bundled });
+}
+
+async function postCorrection(body: Record<string, unknown>): Promise<boolean> {
   try {
     const res = await fetch(new URL("__cmnt/raga-correction", document.baseURI), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name: result.name,
-        melakarta: result.melakarta,
-        aro: result.aro,
-        ava: result.ava,
-        dwija: result.dwija,
-        remove: result.removed,
-      }),
+      body: JSON.stringify(body),
     });
     return res.ok;
   } catch {

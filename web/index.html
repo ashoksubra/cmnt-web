@@ -202,7 +202,7 @@
           <div class="header-panel-bar">
             <div class="header-panel-intro">
               <h2>Score</h2>
-              <p class="header-panel-note">Krithi, raga, tala, and ink. Type a raga to pick it, then approve its scale.</p>
+              <p class="header-panel-note">Krithi, raga, tala, and ink. Add a raga with the mēḷakarta it comes from. Save renames it or changes that mēḷakarta. Delete removes it.</p>
             </div>
             <button
               type="button"
@@ -255,8 +255,8 @@
             <div id="hdr-scale" class="scale-row">
               <p id="hdr-scale-meta" class="scale-meta">Type a raga name to see its ārohaṇam and avarohaṇam.</p>
               <label class="field scale-mel" id="hdr-scale-mel-field" hidden>
-                <span>Melakarta</span>
-                <select id="hdr-scale-mel" aria-label="Melakarta for this raga"></select>
+                <span>Derived from</span>
+                <select id="hdr-scale-mel" aria-label="Melakarta this raga is derived from"></select>
               </label>
               <label class="field">
                 <span>Arohana</span>
@@ -266,7 +266,11 @@
                 <span>Avarohana</span>
                 <input id="hdr-ava" type="text" spellcheck="false" autocomplete="off" placeholder="S N P G R S" />
               </label>
-              <button type="button" id="hdr-approve-scale" class="scale-approve">Approve</button>
+              <div class="scale-actions">
+                <button type="button" id="hdr-add-raga" class="scale-approve">Add</button>
+                <button type="button" id="hdr-save-raga" class="scale-approve">Save</button>
+                <button type="button" id="hdr-delete-raga" class="scale-approve scale-delete">Delete</button>
+              </div>
               <p id="hdr-scale-preview" class="scale-preview"></p>
             </div>
             <div class="ink-grid">

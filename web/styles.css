@@ -634,8 +634,14 @@ body {
 
 .scale-meta,
 .scale-preview,
-.scale-mel {
+.scale-mel,
+.scale-actions {
   grid-column: 1 / -1;
+}
+
+.scale-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .scale-meta {
@@ -673,9 +679,23 @@ body {
   cursor: pointer;
 }
 
-.scale-approve:hover {
+.scale-approve:hover:not(:disabled) {
   border-color: #93c5fd;
   color: #1d4ed8;
+}
+
+.scale-approve:disabled {
+  color: #94a3b8;
+  cursor: default;
+}
+
+.scale-delete {
+  color: #9f1239;
+}
+
+.scale-delete:hover:not(:disabled) {
+  border-color: #fda4af;
+  color: #9f1239;
 }
 
 @media (max-width: 980px) {

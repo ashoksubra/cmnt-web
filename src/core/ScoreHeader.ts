@@ -26,6 +26,11 @@ export type ScoreHeader = {
   title: string;
   composer: string;
   raga: string;
+  /**
+   * Parent mēḷakarta chosen for this song, `1`–`72`. Empty when the score
+   * should use the catalogue parent of `raga`.
+   */
+  melakarta: string;
   tala: string;
   /** Full language token, including a suffix such as `Tamil:granthasa`. */
   language: string;
@@ -44,6 +49,7 @@ export function emptyScoreHeader(): ScoreHeader {
     title: "",
     composer: "",
     raga: "",
+    melakarta: "",
     tala: "",
     language: "",
     speed: "",
@@ -128,6 +134,7 @@ function readYamlHeader(raw: YamlMap): ScoreHeader {
   header.title = headingText(lookup(raw, "title"));
   header.composer = headingText(lookup(raw, "composer"));
   header.raga = scalar(raw, "raga", "ragam", "raagam") ?? "";
+  header.melakarta = scalar(raw, "melakarta") ?? "";
   header.tala = scalar(raw, "tala", "talam") ?? "";
   header.language = scalar(raw, "language") ?? "";
   header.speed = scalar(raw, "speed", "defaultspeed") ?? "";
@@ -165,6 +172,9 @@ function readClassic(source: string): ClassicExtract {
     const val = line.slice(colon + 1).trim();
     if (key === "raagam" || key === "ragam") {
       if (header.raga === "") header.raga = val;
+      dropLines.add(i);
+    } else if (key === "melakarta") {
+      if (header.melakarta === "") header.melakarta = val;
       dropLines.add(i);
     } else if (key === "tala" || key === "talam") {
       if (header.tala === "") header.tala = val;
@@ -216,6 +226,7 @@ function overlay(map: YamlMap, next: ScoreHeader, classic: ClassicExtract | null
   );
   assignScalar(map, "language", [], next.language);
   assignScalar(map, "raga", ["ragam", "raagam"], next.raga);
+  assignScalar(map, "melakarta", [], next.melakarta);
   assignScalar(map, "tala", ["talam"], next.tala);
   assignScalar(map, "speed", ["defaultspeed"], next.speed);
   assignInk(map, next.swara, next.lyric);
