@@ -67,7 +67,7 @@ export function mountHeaderPanel(opts: {
   /** Panel open/closed changed. Used to yield room to the source tip. */
   onToggle?: () => void;
   /** An arohana/avarohana was approved into the catalogue. */
-  onScaleApproved?: (info: { name: string; filed: boolean; removed: boolean }) => void;
+  onScaleApproved?: (info: { name: string; filed: boolean; removed: boolean; melakarta: number }) => void;
   onScaleError?: (message: string) => void;
 }): HeaderPanelController {
   const panel = document.querySelector<HTMLElement>("#header-panel")!;
@@ -114,6 +114,8 @@ export function mountHeaderPanel(opts: {
   let syncedFrom = "";
   let scaleDirty = false;
   let menuIndex = -1;
+  /** Catalogue identity last copied into the melakarta menu. */
+  let boundScale = "";
 
   function panelFocused(): boolean {
     return panel.contains(document.activeElement);
@@ -145,6 +147,7 @@ export function mountHeaderPanel(opts: {
     if (!force && src === syncedFrom) return;
     syncedFrom = src;
     scaleDirty = false;
+    boundScale = "";
     fillForm(readScoreHeader(src));
   }
 
@@ -174,42 +177,69 @@ export function mountHeaderPanel(opts: {
     };
   }
 
+  function scaleIdentity(name: string): string {
+    const trimmed = name.trim();
+    if (trimmed === "") return "";
+    const scale = scaleForName(trimmed);
+    if (scale == null) return "unknown";
+    return `${scale.kind}:${scale.name.toLowerCase()}:${scale.melakarta}`;
+  }
+
+  function chosenMelakarta(): number {
+    const locked = scaleForName(raga.value);
+    if (locked?.kind === "MELAKARTA") return locked.melakarta;
+    const n = Number(melSelect.value);
+    return Number.isInteger(n) && n >= 1 && n <= 72 ? n : 0;
+  }
+
   function showScale(name: string): void {
     const trimmed = name.trim();
+    const ident = scaleIdentity(trimmed);
+    const identChanged = ident !== boundScale;
+    if (identChanged) boundScale = ident;
     if (trimmed === "") {
       scaleMeta.textContent = "Type a raga name to see its ārohaṇam and avarohaṇam.";
       setText(aro, "");
       setText(ava, "");
       melField.hidden = true;
+      melSelect.disabled = false;
       preview.textContent = "";
       return;
     }
     const scale = scaleForName(trimmed);
-    if (scale == null) {
-      const parent = melakartaName(Number(melSelect.value));
-      scaleMeta.textContent = parent
-        ? `“${trimmed}” is not in the catalogue. It will be added under ${parent}.`
-        : `“${trimmed}” is not in the catalogue. Choose a parent mēḷakarta, then approve.`;
-      melField.hidden = false;
-      refreshPreview();
-      return;
+    melField.hidden = false;
+    if (scale?.kind === "MELAKARTA") {
+      melSelect.disabled = true;
+      if (identChanged) melSelect.value = String(scale.melakarta);
+    } else {
+      melSelect.disabled = false;
+      if (identChanged) melSelect.value = scale ? String(scale.melakarta) : "";
     }
-    melField.hidden = true;
-    const parent = melakartaName(scale.melakarta) ?? String(scale.melakarta);
-    const kind =
-      scale.kind === "MELAKARTA" ? "Mēḷakarta" : scale.kind === "DWIJA" ? "Dwi-madhyama" : "Janya";
-    scaleMeta.textContent =
-      scale.kind === "MELAKARTA"
-        ? `${kind} ${scale.melakarta} · ${parent}`
-        : `${kind} · mēḷakarta ${scale.melakarta} ${parent}`;
-    if (document.activeElement !== aro) aro.value = scale.aro;
-    if (document.activeElement !== ava) ava.value = scale.ava;
+    if (identChanged && scale) {
+      if (document.activeElement !== aro) aro.value = scale.aro;
+      if (document.activeElement !== ava) ava.value = scale.ava;
+    }
+    const mel = chosenMelakarta();
+    const parent = melakartaName(mel);
+    if (scale?.kind === "MELAKARTA") {
+      scaleMeta.textContent = `Mēḷakarta ${mel} · ${parent ?? scale.name}`;
+    } else if (parent == null) {
+      scaleMeta.textContent = "Choose the mēḷakarta. Its number is shown beside the raga, and its variants set R₁, R₂, and the rest.";
+    } else if (scale == null) {
+      scaleMeta.textContent = `New raga. Approve adds it under mēḷakarta ${mel} ${parent}.`;
+    } else {
+      const kind = scale.kind === "DWIJA" ? "Dwi-madhyama" : "Janya";
+      scaleMeta.textContent = `${kind} · mēḷakarta ${mel} ${parent}`;
+    }
     refreshPreview();
   }
 
   function refreshPreview(): void {
-    const scale = scaleForName(raga.value);
-    const mel = scale?.melakarta ?? Number(melSelect.value);
+    const mel = chosenMelakarta();
+    if (mel === 0) {
+      preview.textContent = aro.value.trim() || ava.value.trim() ? "Choose a mēḷakarta to place the note variants." : "";
+      return;
+    }
     const line = previewAroAva(mel, aro.value, ava.value);
     preview.textContent = line ?? "";
   }
@@ -303,9 +333,9 @@ export function mountHeaderPanel(opts: {
       return;
     }
     const known = scaleForName(name);
-    const mel = known?.melakarta ?? Number(melSelect.value);
-    if (!Number.isInteger(mel) || mel < 1 || mel > 72) {
-      opts.onScaleError?.("Choose a parent mēḷakarta (1–72).");
+    const mel = known?.kind === "MELAKARTA" ? known.melakarta : chosenMelakarta();
+    if (mel < 1 || mel > 72) {
+      opts.onScaleError?.("Choose the mēḷakarta for this raga.");
       return;
     }
     commit();
@@ -317,9 +347,15 @@ export function mountHeaderPanel(opts: {
       return;
     }
     scaleDirty = false;
+    boundScale = "";
     showScale(name);
     const filed = await registerCorrection(result);
-    opts.onScaleApproved?.({ name: result.name, filed, removed: result.removed });
+    opts.onScaleApproved?.({
+      name: result.name,
+      filed,
+      removed: result.removed,
+      melakarta: result.melakarta,
+    });
   }
 
   for (const input of [title, composer]) {
@@ -390,7 +426,7 @@ export function mountHeaderPanel(opts: {
     });
   }
   melSelect.addEventListener("change", () => {
-    if (scaleForName(raga.value) == null) showScale(raga.value);
+    showScale(raga.value);
   });
   approve.addEventListener("click", () => {
     void approveScale();
@@ -501,7 +537,7 @@ function fillColors(select: HTMLSelectElement): void {
 }
 
 function fillMelakarta(select: HTMLSelectElement): void {
-  const options: [string, string][] = [];
+  const options: [string, string][] = [["", "Choose mēḷakarta"]];
   for (let i = 1; i <= 72; i++) {
     const name = MELAKARTA_NAMES[i];
     if (name == null || name === "") continue;

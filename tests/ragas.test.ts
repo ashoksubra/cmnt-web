@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parse } from "@cmnt/core/CmntParser";
+import { Heading } from "@cmnt/model/Heading";
 import {
   applyCorrection,
   dwijaCount,
@@ -12,6 +14,12 @@ import {
   scaleForName,
   searchRagas,
 } from "@cmnt/core/Ragas";
+
+function ragamHeading(name: string): string {
+  const song = parse(["Raagam: " + name, "Tala: Adi", "S: s", ""].join("\n"));
+  const heading = song.parts.find((p): p is Heading => p instanceof Heading && p.role === "ragamTalam");
+  return heading?.text ?? "";
+}
 
 describe("Ragas", () => {
   it("resolves Mayamalavagowla to melakarta 15", () => {
@@ -81,6 +89,34 @@ describe("Ragas", () => {
     const cleared = applyCorrection("Kalyani", 65, "S R G M P D N S", "S N D P M G R S", false);
     expect(cleared.removed).toBe(true);
     expect(headingAroAva("Kalyani")).toBe(melakartaAroAva(65));
+  });
+
+  it("approve adds a new raga under the chosen melakarta", () => {
+    const name = "BrowserNewRagaXYZ";
+    const approved = applyCorrection(name, 15, "S R G P N S", "S N P G R S", false);
+    expect(approved.removed).toBe(false);
+    expect(approved.melakarta).toBe(15);
+    expect(janyaForName(name)?.melakarta).toBe(15);
+    const line = headingAroAva(name)!;
+    expect(line).toContain("R₁");
+    expect(line).not.toContain("R₂");
+    const heading = ragamHeading(name);
+    expect(heading).toContain("Ragam : BrowserNewRagaXYZ (15)");
+    expect(heading).toContain("R₁");
+  });
+
+  it("approve can move a janya onto another melakarta", () => {
+    const orig = janyaForName("Hamsadwani");
+    expect(orig).not.toBeNull();
+    expect(ragamHeading("Hamsadwani")).toContain("(29)");
+    expect(headingAroAva("Hamsadwani")).toContain("R₂");
+    applyCorrection("Hamsadwani", 15, orig!.aro, orig!.ava, false);
+    expect(janyaForName("Hamsadwani")?.melakarta).toBe(15);
+    expect(headingAroAva("Hamsadwani")).toContain("R₁");
+    expect(ragamHeading("Hamsadwani")).toContain("Ragam : Hamsadwani (15)");
+    applyCorrection("Hamsadwani", orig!.melakarta, orig!.aro, orig!.ava, false);
+    expect(janyaForName("Hamsadwani")?.melakarta).toBe(29);
+    expect(ragamHeading("Hamsadwani")).toContain("(29)");
   });
 
   it("applyCorrection overrides a bundled janya Aro/Ava", () => {

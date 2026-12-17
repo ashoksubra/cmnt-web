@@ -254,6 +254,10 @@
             </div>
             <div id="hdr-scale" class="scale-row">
               <p id="hdr-scale-meta" class="scale-meta">Type a raga name to see its ārohaṇam and avarohaṇam.</p>
+              <label class="field scale-mel" id="hdr-scale-mel-field" hidden>
+                <span>Melakarta</span>
+                <select id="hdr-scale-mel" aria-label="Melakarta for this raga"></select>
+              </label>
               <label class="field">
                 <span>Arohana</span>
                 <input id="hdr-aro" type="text" spellcheck="false" autocomplete="off" placeholder="S R G P N S" />
@@ -263,10 +267,6 @@
                 <input id="hdr-ava" type="text" spellcheck="false" autocomplete="off" placeholder="S N P G R S" />
               </label>
               <button type="button" id="hdr-approve-scale" class="scale-approve">Approve</button>
-              <label class="field scale-mel" id="hdr-scale-mel-field" hidden>
-                <span>Melakarta</span>
-                <select id="hdr-scale-mel" aria-label="Parent melakarta"></select>
-              </label>
               <p id="hdr-scale-preview" class="scale-preview"></p>
             </div>
             <div class="ink-grid">

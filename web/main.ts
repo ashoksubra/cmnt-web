@@ -2048,20 +2048,22 @@ syncHeaderPanel = mountHeaderPanel({
   getSource: () => sourceInput.value,
   setSource: writeHeaderText,
   onToggle: () => updateSyntaxHelp(),
-  onScaleApproved: ({ name, filed, removed }) => {
+  onScaleApproved: ({ name, filed, removed, melakarta }) => {
     render();
+    const parent = melakartaName(melakarta);
+    const where = parent ? `mēḷakarta ${melakarta} ${parent}` : `mēḷakarta ${melakarta}`;
     if (removed) {
       setStatusOk(
         filed
-          ? `“${name}” is back to the bundled scale, and the catalogue file was updated.`
-          : `“${name}” is back to the bundled scale on this browser.`,
+          ? `“${name}” is back to the bundled scale under ${where}, and the catalogue file was updated.`
+          : `“${name}” is back to the bundled scale under ${where} on this browser.`,
       );
       return;
     }
     setStatusOk(
       filed
-        ? `Approved “${name}”. The scale is written into the raga catalogue.`
-        : `Approved “${name}”. This browser keeps that ārohaṇam and avarohaṇam.`,
+        ? `Approved “${name}” under ${where}. It is in the raga catalogue.`
+        : `Approved “${name}” under ${where}. This browser keeps that scale.`,
     );
   },
   onScaleError: (message) => setStatusError(message),
