@@ -147,7 +147,7 @@ describe("CmntParser ragam/talam language", () => {
     expect(svg).not.toContain("Purnachandrika");
   });
 
-  it("renders Tamil labels and roman catalogue names without display overrides", () => {
+  it("renders Tamil labels and the catalogue display spelling", () => {
     const song = parse(
       ["Raagam: Sri", "Tala: Adi", "Language: Tamil", "DefaultSpeed: 0", "S: s r g m", "L: sa ri ga ma", ""].join(
         "\n",
@@ -156,9 +156,45 @@ describe("CmntParser ragam/talam language", () => {
     const svg = renderScoreSvg(layoutSong(song));
     expect(svg).toContain("ராகம்");
     expect(svg).toContain("தாளம்");
-    expect(svg).toContain("Sri");
+    expect(svg).toContain("ஶ்ரீ");
+    expect(svg).not.toContain("Sri");
     expect(svg).toContain("Adi");
     expect(svg).not.toContain("Ragam :");
+  });
+
+  it("a song ragaDisplay still overrides the catalogue spelling", () => {
+    const song = parse(
+      [
+        "Raagam: Kalyani",
+        "RaagamDisplay: kalyANi",
+        "Tala: Adi",
+        "Language: Tamil",
+        "DefaultSpeed: 0",
+        "S: s",
+        "L: sa",
+        "",
+      ].join("\n"),
+    );
+    const svg = renderScoreSvg(layoutSong(song));
+    expect(svg).toContain("க₁ல்யாணி");
+    expect(svg).not.toContain("மேச");
+  });
+
+  it("transliterates a janya display spelling on a Tamil score", () => {
+    const song = parse(
+      ["Raagam: Bahudari", "Tala: Adi", "Language: Tamil", "DefaultSpeed: 0", "S: s", "L: sa", ""].join("\n"),
+    );
+    const svg = renderScoreSvg(layoutSong(song));
+    expect(svg).toContain("ப₃ஹுதா₃ரி");
+    expect(svg).not.toContain("Bahudari");
+  });
+
+  it("leaves a raga with no display spelling in the catalogue name", () => {
+    const song = parse(
+      ["Raagam: Dhoka", "Tala: Adi", "Language: Tamil", "DefaultSpeed: 0", "S: s", "L: sa", ""].join("\n"),
+    );
+    const svg = renderScoreSvg(layoutSong(song));
+    expect(svg).toContain("Dhoka");
   });
 
   it("renders ArO/avarO swaras in Tamil on the score", () => {

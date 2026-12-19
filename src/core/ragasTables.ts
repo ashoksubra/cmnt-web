@@ -15,3 +15,5 @@ export const sriRagamTsv = loadFromFs("sri_ragam.tsv");
 export const ragaCorrectionsJson = loadFromFs("corrections.json");
 /** Bundled anya-swara phrases, such as Sowrashtram's avarohana d n2 d. */
 export const ragaExceptionsJson = loadFromFs("exceptions.json");
+/** CMNT-roman display spellings. The catalogue name stays the lookup key. */
+export const ragaDisplaysJson = loadFromFs("displays.json");

@@ -103,6 +103,7 @@ export function mountHeaderPanel(opts: {
   const aro = document.querySelector<HTMLInputElement>("#hdr-aro")!;
   const ava = document.querySelector<HTMLInputElement>("#hdr-ava")!;
   const anya = document.querySelector<HTMLInputElement>("#hdr-anya")!;
+  const display = document.querySelector<HTMLInputElement>("#hdr-display")!;
   const addBtn = document.querySelector<HTMLButtonElement>("#hdr-add-raga")!;
   const saveBtn = document.querySelector<HTMLButtonElement>("#hdr-save-raga")!;
   const deleteBtn = document.querySelector<HTMLButtonElement>("#hdr-delete-raga")!;
@@ -234,6 +235,7 @@ export function mountHeaderPanel(opts: {
       setText(aro, "");
       setText(ava, "");
       setText(anya, "");
+      setText(display, "");
       melField.hidden = true;
       melSelect.disabled = false;
       melSelect.value = "";
@@ -261,8 +263,10 @@ export function mountHeaderPanel(opts: {
       if (document.activeElement !== aro) aro.value = scale.aro;
       if (document.activeElement !== ava) ava.value = scale.ava;
       if (document.activeElement !== anya) anya.value = scale.exceptions;
-    } else if (identChanged && !renaming && document.activeElement !== anya) {
-      anya.value = "";
+      if (document.activeElement !== display) display.value = scale.display;
+    } else if (identChanged && !renaming) {
+      if (document.activeElement !== anya) anya.value = "";
+      if (document.activeElement !== display) display.value = "";
     }
     const mel = chosenMelakarta();
     const parent = melakartaName(mel);
@@ -431,7 +435,7 @@ export function mountHeaderPanel(opts: {
     commit();
     let result: ScaleApproval;
     try {
-      result = applyCorrection(name, mel, notes.aro, notes.ava, false, anya.value);
+      result = applyCorrection(name, mel, notes.aro, notes.ava, false, anya.value, display.value);
     } catch (err) {
       opts.onScaleError?.(err instanceof Error ? err.message : String(err));
       return;
@@ -469,12 +473,21 @@ export function mountHeaderPanel(opts: {
     let previousName: string | undefined;
     try {
       if (renaming) {
-        const renamed = renameRaga(editingName, name, mel, notes.aro, notes.ava, known?.dwija ?? false, anya.value);
+        const renamed = renameRaga(
+          editingName,
+          name,
+          mel,
+          notes.aro,
+          notes.ava,
+          known?.dwija ?? false,
+          anya.value,
+          display.value,
+        );
         result = renamed.saved;
         previousName = renamed.removed ?? undefined;
         if (renamed.removed) await registerRemoval(renamed.removed, renamed.bundled);
       } else {
-        result = applyCorrection(name, mel, notes.aro, notes.ava, known?.dwija ?? false, anya.value);
+        result = applyCorrection(name, mel, notes.aro, notes.ava, known?.dwija ?? false, anya.value, display.value);
       }
     } catch (err) {
       opts.onScaleError?.(err instanceof Error ? err.message : String(err));
@@ -586,7 +599,7 @@ export function mountHeaderPanel(opts: {
     custom.addEventListener("input", schedule);
     custom.addEventListener("change", commit);
   }
-  for (const input of [aro, ava, anya]) {
+  for (const input of [aro, ava, anya, display]) {
     input.addEventListener("input", () => {
       scaleDirty = true;
       refreshPreview();
@@ -644,6 +657,7 @@ async function registerCorrection(result: ScaleApproval): Promise<boolean> {
     ava: result.ava,
     dwija: result.dwija,
     exceptions: exceptionRecords(result.exceptions),
+    display: result.display,
     remove: result.removed,
   });
 }
