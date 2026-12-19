@@ -24,6 +24,7 @@ import type { Song } from "../model/Song.js";
 import { Heading } from "../model/Heading.js";
 import { layoutSong, VisualRow, type LayoutItem } from "./Layout.js";
 import { melakartaVariants, VARIANT_SEMITONE } from "./Melakarta.js";
+import { anyaSemitone, type AnyaWhen } from "./Ragas.js";
 import {
   planPitchTransition,
   type TransitionWaypoint,
@@ -106,6 +107,66 @@ export function extractRagaMapping(song: Song): Map<string, number> {
   return found;
 }
 
+const SWARA_RANK: Readonly<Record<string, number>> = { s: 0, r: 1, g: 2, m: 3, p: 4, d: 5, n: 6 };
+
+type PitchedStep = { letter: string; rank: number; group: number };
+
+/** Pitched notes in song order. A rest starts a new group, so it breaks a phrase. */
+function pitchedRun(layout: LayoutItem[]): PitchedStep[] {
+  const out: PitchedStep[] = [];
+  let group = 0;
+  for (const it of layout) {
+    if (!(it instanceof VisualRow)) continue;
+    for (const c of it.cells) {
+      if (c.kind !== "swara") continue;
+      if (c.duration.doubleValue() <= 0) continue;
+      if (c.isRest) {
+        group++;
+        continue;
+      }
+      if (c.isSustain) continue;
+      const base = c.text.replace("*", "").trim();
+      const letter = base.length > 0 ? base[0]!.toLowerCase() : "";
+      const rank = SWARA_RANK[letter];
+      if (rank == null) continue;
+      out.push({ letter, rank: c.octave * 7 + rank, group });
+    }
+  }
+  return out;
+}
+
+function neighbor(run: PitchedStep[], index: number, step: number): PitchedStep | null {
+  const here = run[index];
+  const other = run[index + step];
+  if (here == null || other == null || other.group !== here.group) return null;
+  return other;
+}
+
+/** Local ascent or descent around one note. Equal neighbors look one note further. */
+function songDirection(run: PitchedStep[], index: number): AnyaWhen {
+  const prev = neighbor(run, index, -1);
+  const next = neighbor(run, index, 1);
+  if (prev != null && next != null && prev.rank !== next.rank) return prev.rank > next.rank ? "ava" : "aro";
+  const outerPrev = neighbor(run, index, -2);
+  if (prev != null && outerPrev != null && outerPrev.rank !== prev.rank) {
+    return outerPrev.rank > prev.rank ? "ava" : "aro";
+  }
+  const outerNext = neighbor(run, index, 2);
+  if (next != null && outerNext != null && next.rank !== outerNext.rank) {
+    return next.rank > outerNext.rank ? "ava" : "aro";
+  }
+  return "both";
+}
+
+function anyaInSong(ragaName: string | null, run: PitchedStep[], index: number): number | null {
+  if (ragaName == null || ragaName.trim() === "") return null;
+  const here = run[index];
+  if (here == null) return null;
+  const prev = neighbor(run, index, -1);
+  const next = neighbor(run, index, 1);
+  return anyaSemitone(ragaName, prev?.letter ?? null, here.letter, next?.letter ?? null, songDirection(run, index));
+}
+
 function semitoneMapForSong(song: Song): Map<string, number> {
   const map = new Map<string, number>(Object.entries(DEFAULT_SEMITONE));
   if (song.melakarta != null) {
@@ -128,6 +189,8 @@ export function planNotes(
   const tonic = clampTonicMidi(tonicMidi);
   const semitones = semitoneMapForSong(song);
   const layout = items ?? layoutSong(song);
+  const pitched = pitchedRun(layout);
+  let pitchedAt = 0;
   const notes: PlannedNote[] = [];
   let t = 0;
   let open: PlannedNote | null = null;
@@ -169,11 +232,14 @@ export function planNotes(
 
       const base = c.text.replace("*", "").trim();
       const letter = base.length > 0 ? base[0]!.toLowerCase() : null;
-      const semi = letter == null ? undefined : semitones.get(letter);
-      if (semi == null) {
+      const usual = letter == null ? undefined : semitones.get(letter);
+      if (usual == null || letter == null) {
         t += dur;
         continue;
       }
+      const foreign = anyaInSong(song.ragaName, pitched, pitchedAt);
+      pitchedAt++;
+      const semi = foreign ?? usual;
 
       const midi = tonic + semi + 12 * c.octave;
       const dyn = parseDynMark(c.gamaka);

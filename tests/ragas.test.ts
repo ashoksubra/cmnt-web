@@ -3,6 +3,7 @@ import { parse } from "@cmnt/core/CmntParser";
 import { Heading } from "@cmnt/model/Heading";
 import {
   applyCorrection,
+  parseAnyaExceptions,
   dwijaCount,
   headingAroAva,
   janyaCount,
@@ -162,6 +163,33 @@ describe("Ragas", () => {
     expect(scaleForName("Bahudari")).toBeNull();
     applyCorrection("Bahudari", orig!.melakarta, orig!.aro, orig!.ava, false);
     expect(janyaForName("Bahudari")?.melakarta).toBe(28);
+  });
+
+  it("reads the easy anya-swara phrase", () => {
+    expect(parseAnyaExceptions("ava: d n2 d")).toEqual([
+      { when: "ava", before: "d", note: "n", variant: 2, after: "d" },
+    ]);
+    expect(() => parseAnyaExceptions("n2")).toThrow(/three notes/);
+  });
+
+  it("Sowrashtram keeps n3 except for avarohana d n2 d", () => {
+    const line = headingAroAva("Sowrashtram");
+    expect(line).toContain("N₃");
+    expect(line).toContain("D₁ N₂ D₁");
+    expect(scaleForName("Sowrashtram")?.exceptions).toBe("ava: d n2 d");
+    const heading = ragamHeading("Sowrashtram");
+    expect(heading).toContain("D₁ N₂ D₁");
+  });
+
+  it("saving an anya phrase stores it and changes the heading", () => {
+    const name = "AnyaPhraseRagaXYZ";
+    applyCorrection(name, 15, "S R G M P D N S", "S N D N D P M G R S", false, "ava: d n2 d");
+    expect(scaleForName(name)?.exceptions).toBe("ava: d n2 d");
+    expect(headingAroAva(name)).toContain("D₁ N₂ D₁");
+    applyCorrection(name, 15, "S R G M P D N S", "S N D N D P M G R S", false, "");
+    expect(scaleForName(name)?.exceptions).toBe("");
+    expect(headingAroAva(name)).not.toContain("N₂");
+    removeRaga(name);
   });
 
   it("applyCorrection overrides a bundled janya Aro/Ava", () => {

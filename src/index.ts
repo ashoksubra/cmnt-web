@@ -87,10 +87,13 @@ export {
   encodeUserSequence,
   decodeForEditing,
   applyCorrection,
+  parseAnyaExceptions,
+  formatAnyaExceptions,
+  exceptionsForName,
   correctionsLoadedCount,
   MELAKARTA_NAMES,
 } from "./core/Ragas.js";
-export type { JanyaRaga, RagaKind, RagaLookup, RagaHit, RagaScale, ScaleApproval } from "./core/Ragas.js";
+export type { JanyaRaga, RagaKind, RagaLookup, RagaHit, RagaScale, ScaleApproval, AnyaRule, AnyaWhen } from "./core/Ragas.js";
 export { melakartaVariantNumbers, melakartaVariants, VARIANT_SEMITONE } from "./core/Melakarta.js";
 export {
   planNotes,

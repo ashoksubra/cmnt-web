@@ -127,6 +127,20 @@ describe("planNotes", () => {
   });
 });
 
+describe("anya swara playback", () => {
+  it("plays Sowrashtram n as n2 only between two d notes", () => {
+    const song = parse(
+      ["Raagam: Sowrashtram", "Tala: Adi", "DefaultSpeed: 0", "Language: English", "S: s n d n d p", "L: . . . . . .", ""].join(
+        "\n",
+      ),
+    );
+    const notes = planNotes(song, undefined, 1);
+    const nishadas = notes.filter((note) => note.letter === "n");
+    expect(nishadas).toHaveLength(2);
+    expect(nishadas[1]!.midi).toBe(nishadas[0]!.midi - 1);
+  });
+});
+
 describe("extractRagaMapping", () => {
   it("reads R2/G3 style tokens from an Aro heading", () => {
     const song = parse(

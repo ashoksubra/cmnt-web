@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {
+      "name": "Sowrashtram",
+      "exceptions": [
+        { "when": "ava", "phrase": "d n2 d" }
+      ]
+    }
+  ]
+}

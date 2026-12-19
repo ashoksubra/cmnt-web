@@ -7,8 +7,8 @@
  *
  * Ported from CMNT-Notation-Studio-source/src/cmnt/core/Ragas.java
  */
-import { melakartaVariantNumbers } from "./Melakarta.js";
-import { janyasDwijaTsv, janyasTsv, ragaCorrectionsJson, sriRagamTsv } from "./ragasTables.js";
+import { melakartaVariantNumbers, VARIANT_SEMITONE } from "./Melakarta.js";
+import { janyasDwijaTsv, janyasTsv, ragaCorrectionsJson, ragaExceptionsJson, sriRagamTsv } from "./ragasTables.js";
 
 /** Index 0 is unused so melakarta numbers (1-72) index directly. */
 export const MELAKARTA_NAMES: readonly (string | null)[] = [
@@ -120,6 +120,24 @@ for (const [alias, number] of ALIASES) NAME_TO_NUMBER.set(normalize(alias), numb
 
 export type JanyaRaga = { name: string; melakarta: number; aro: string; ava: string };
 
+/** Where an anya swara is allowed. `both` means the phrase itself is the condition. */
+export type AnyaWhen = "aro" | "ava" | "both";
+
+/**
+ * A foreign note that the parent mēḷakarta does not have, allowed only between
+ * the two neighbor notes. Sowrashtram: avarohana `d n2 d`.
+ */
+export type AnyaRule = {
+  when: AnyaWhen;
+  before: string;
+  note: string;
+  variant: number;
+  after: string;
+};
+
+const ANYA_BY_NAME = new Map<string, AnyaRule[]>();
+const BASE_ANYA = new Map<string, AnyaRule[]>();
+
 const JANYA_BY_NAME = new Map<string, JanyaRaga>();
 const DWIJA_BY_NAME = new Map<string, JanyaRaga>();
 
@@ -147,6 +165,11 @@ type StoredCorrection = {
   dwija: boolean;
   /** The name is gone from the live catalogue, including a bundled janya. */
   deleted?: boolean;
+  /**
+   * Anya-swara phrases. `null` means this record does not change them.
+   * An empty list clears them.
+   */
+  exceptions: AnyaRule[] | null;
 };
 
 let correctionsLoaded = 0;
@@ -215,11 +238,6 @@ function persistCorrectionTable(key: string, name: string, entry: JanyaRaga): vo
   storageSet(key, lines.join("\n") + "\n");
 }
 
-loadBundledCorrections();
-loadCorrectionsFromStorage();
-correctionsLoaded += loadCorrectionTsv(storageGet(LS_MEL), MEL_OVERRIDE);
-loadJsonCorrections();
-
 export function correctionsLoadedCount(): number {
   return correctionsLoaded;
 }
@@ -231,6 +249,8 @@ export type ScaleApproval = {
   aro: string;
   ava: string;
   dwija: boolean;
+  /** Easy phrases, such as `ava: d n2 d`. Empty when the raga has none. */
+  exceptions: string;
   /** True when the approved scale is the bundled one, so the correction was dropped. */
   removed: boolean;
 };
@@ -246,6 +266,7 @@ export function applyCorrection(
   aroInput: string,
   avaInput: string,
   dwija: boolean,
+  exceptionsInput?: string | null,
 ): ScaleApproval {
   const aro = encodeUserSequence(aroInput);
   const ava = encodeUserSequence(avaInput);
@@ -257,18 +278,20 @@ export function applyCorrection(
   const parent = isMel ? melNumber : melakarta;
   if (parent < 1 || parent > 72) throw new Error("Melakarta number must be 1-72.");
   const useDwija = !isMel && (dwija || aro.includes("X") || aro.includes("Y") || ava.includes("X") || ava.includes("Y"));
-  const stored: StoredCorrection = { name: trimmed, melakarta: parent, aro, ava, dwija: useDwija };
+  const exceptions =
+    exceptionsInput === undefined ? exceptionsForName(trimmed) : parseAnyaExceptions(exceptionsInput ?? "");
+  const stored: StoredCorrection = { name: trimmed, melakarta: parent, aro, ava, dwija: useDwija, exceptions };
   if (matchesBundled(stored)) {
     restoreBundled(trimmed);
     forgetStored(trimmed);
     invalidateRagaIndex();
     correctionsLoaded++;
-    return { ...stored, dwija: useDwija, removed: true };
+    return { ...stored, dwija: useDwija, exceptions: formatAnyaExceptions(exceptions), removed: true };
   }
   installCorrection(stored, true);
   invalidateRagaIndex();
   correctionsLoaded++;
-  return { ...stored, removed: false };
+  return { ...stored, exceptions: formatAnyaExceptions(exceptions), removed: false };
 }
 
 function persistRemoveFromStorage(key: string, name: string): void {
@@ -303,11 +326,19 @@ function asStored(value: unknown): StoredCorrection | null {
   if (name === "") return null;
   if (o.deleted === true) {
     const parent = Number.isInteger(melakarta) && melakarta >= 1 && melakarta <= 72 ? melakarta : 1;
-    return { name, melakarta: parent, aro: "S", ava: "S", dwija: false, deleted: true };
+    return { name, melakarta: parent, aro: "S", ava: "S", dwija: false, deleted: true, exceptions: null };
   }
   if (!Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) return null;
   if (!/^[SRGMPDNXY]+$/.test(aro) || !/^[SRGMPDNXY]+$/.test(ava)) return null;
-  return { name, melakarta, aro, ava, dwija: o.dwija === true };
+  let exceptions: AnyaRule[] | null = null;
+  if (o.exceptions !== undefined) {
+    try {
+      exceptions = readStoredExceptions(o.exceptions);
+    } catch {
+      return null;
+    }
+  }
+  return { name, melakarta, aro, ava, dwija: o.dwija === true, exceptions };
 }
 
 function readJsonDocument(text: string | null): StoredCorrection[] {
@@ -323,6 +354,14 @@ function readJsonDocument(text: string | null): StoredCorrection[] {
     return out;
   } catch {
     return [];
+  }
+}
+
+function loadBundledExceptions(): void {
+  for (const entry of readExceptionDocument(ragaExceptionsJson)) {
+    const rules = entry.exceptions ?? [];
+    BASE_ANYA.set(normalize(entry.name), rules);
+    ANYA_BY_NAME.set(normalize(entry.name), rules);
   }
 }
 
@@ -351,6 +390,9 @@ function forgetStored(name: string): void {
 }
 
 function matchesBundled(entry: StoredCorrection): boolean {
+  const sameExceptions =
+    formatAnyaExceptions(entry.exceptions ?? []) === formatAnyaExceptions(BASE_ANYA.get(normalize(entry.name)) ?? []);
+  if (!sameExceptions) return false;
   if (melakartaNumberForName(entry.name) != null) {
     return entry.aro === "SRGMPDNS" && entry.ava === "SNDPMGRS";
   }
@@ -362,6 +404,9 @@ function matchesBundled(entry: StoredCorrection): boolean {
 
 function restoreBundled(name: string): void {
   const key = normalize(name);
+  const baseAnya = BASE_ANYA.get(key);
+  if (baseAnya != null) ANYA_BY_NAME.set(key, baseAnya);
+  else ANYA_BY_NAME.delete(key);
   MEL_OVERRIDE.delete(key);
   const baseJ = BASE_JANYA.get(key);
   const baseD = BASE_DWIJA.get(key);
@@ -376,6 +421,7 @@ function dropRaga(name: string): void {
   JANYA_BY_NAME.delete(key);
   DWIJA_BY_NAME.delete(key);
   MEL_OVERRIDE.delete(key);
+  ANYA_BY_NAME.delete(key);
 }
 
 /**
@@ -398,7 +444,7 @@ export function removeRaga(name: string): { name: string; melakarta: number; bun
   persistRemoveFromStorage(LS_MEL, trimmed);
   if (bundled) {
     upsertJson(
-      { name: trimmed, melakarta: scale.melakarta, aro: "S", ava: "S", dwija: false, deleted: true },
+      { name: trimmed, melakarta: scale.melakarta, aro: "S", ava: "S", dwija: false, deleted: true, exceptions: null },
       trimmed,
     );
   } else {
@@ -420,6 +466,7 @@ export function renameRaga(
   aroInput: string,
   avaInput: string,
   dwija: boolean,
+  exceptionsInput?: string | null,
 ): { saved: ScaleApproval; removed: string | null; bundled: boolean } {
   const prev = from?.trim() ?? "";
   const next = to?.trim() ?? "";
@@ -431,7 +478,8 @@ export function renameRaga(
   if (normalize(prev) !== normalize(next) && scaleForName(next) != null) {
     throw new Error(`“${next}” is already in the catalogue.`);
   }
-  const saved = applyCorrection(next, melakarta, aroInput, avaInput, dwija);
+  const carried = exceptionsInput === undefined ? formatAnyaExceptions(exceptionsForName(prev)) : exceptionsInput;
+  const saved = applyCorrection(next, melakarta, aroInput, avaInput, dwija, carried);
   if (normalize(prev) === normalize(next)) return { saved, removed: null, bundled: false };
   const dropped = removeRaga(prev);
   return { saved, removed: prev, bundled: dropped.bundled };
@@ -450,6 +498,7 @@ function installCorrection(entry: StoredCorrection, persist: boolean): void {
   }
   const key = normalize(entry.name);
   const row: JanyaRaga = { name: entry.name, melakarta: entry.melakarta, aro: entry.aro, ava: entry.ava };
+  if (entry.exceptions != null) ANYA_BY_NAME.set(key, entry.exceptions);
   if (melakartaNumberForName(entry.name) != null) {
     const mel = melakartaNumberForName(entry.name)!;
     const fixed: JanyaRaga = { ...row, melakarta: mel };
@@ -635,6 +684,8 @@ export type RagaScale = {
   /** Line the score prints, with variant subscripts. */
   rendered: string;
   dwija: boolean;
+  /** Easy phrases for the editor, such as `ava: d n2 d`. */
+  exceptions: string;
 };
 
 export function scaleForName(name: string): RagaScale | null {
@@ -649,16 +700,30 @@ export function scaleForName(name: string): RagaScale | null {
     ava: decodeForEditing(looked.ava),
     rendered: headingAroAva(trimmed) ?? "",
     dwija: looked.kind === "DWIJA",
+    exceptions: formatAnyaExceptions(exceptionsForName(trimmed)),
   };
 }
 
 /** Preview line for notes the user is still editing. */
-export function previewAroAva(melakarta: number, aroInput: string, avaInput: string): string | null {
+export function previewAroAva(
+  melakarta: number,
+  aroInput: string,
+  avaInput: string,
+  exceptionsInput?: string,
+): string | null {
   if (melakarta < 1 || melakarta > 72) return null;
   const aro = encodeUserSequence(aroInput);
   const ava = encodeUserSequence(avaInput);
   if (aro === "" || ava === "") return null;
-  return janyaAroAva({ name: "", melakarta, aro, ava });
+  let rules: AnyaRule[] = [];
+  if (exceptionsInput != null && exceptionsInput.trim() !== "") {
+    try {
+      rules = parseAnyaExceptions(exceptionsInput);
+    } catch {
+      return null;
+    }
+  }
+  return janyaAroAva({ name: "", melakarta, aro, ava }, rules);
 }
 
 const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";
@@ -681,24 +746,33 @@ export function melakartaAroAva(number: number): string | null {
   return `ArO: S ${r} ${g} ${m} P ${d} ${n} S' - avarO: S' ${n} ${d} P ${m} ${g} ${r} S`;
 }
 
-export function janyaAroAva(j: JanyaRaga): string | null {
+export function janyaAroAva(j: JanyaRaga, rules?: readonly AnyaRule[]): string | null {
   const v = melakartaVariantNumbers(j.melakarta);
-  return `ArO: ${formatSequence(j.aro, v, true)} - avarO: ${formatSequence(j.ava, v, false)}`;
+  const anya = rules ?? exceptionsForName(j.name);
+  return `ArO: ${formatSequence(j.aro, v, true, anya)} - avarO: ${formatSequence(j.ava, v, false, anya)}`;
 }
 
-export function dwijaAroAva(j: JanyaRaga): string | null {
+export function dwijaAroAva(j: JanyaRaga, rules?: readonly AnyaRule[]): string | null {
   const v = melakartaVariantNumbers(j.melakarta);
-  return `ArO: ${formatSequence(j.aro, v, true)} - avarO: ${formatSequence(j.ava, v, false)}`;
+  const anya = rules ?? exceptionsForName(j.name);
+  return `ArO: ${formatSequence(j.aro, v, true, anya)} - avarO: ${formatSequence(j.ava, v, false, anya)}`;
 }
 
 function formatSequence(
   seq: string,
   variants: Readonly<Partial<Record<"r" | "g" | "m" | "d" | "n", number>>>,
   isArohana: boolean,
+  rules: readonly AnyaRule[] = [],
 ): string {
   const sb: string[] = [];
+  const direction: AnyaWhen = isArohana ? "aro" : "ava";
   for (let i = 0; i < seq.length; i++) {
     const c = seq.charAt(i);
+    const letter = scaleLetter(c);
+    const foreign =
+      i > 0 && i < seq.length - 1
+        ? anyaVariant(rules, scaleLetter(seq.charAt(i - 1)), letter, scaleLetter(seq.charAt(i + 1)), direction)
+        : null;
     let token: string;
     switch (c) {
       case "S":
@@ -708,19 +782,19 @@ function formatSequence(
         token = "P";
         break;
       case "R":
-        token = withVariant("R", variants.r);
+        token = withVariant("R", foreign ?? variants.r);
         break;
       case "G":
-        token = withVariant("G", variants.g);
+        token = withVariant("G", foreign ?? variants.g);
         break;
       case "M":
-        token = withVariant("M", variants.m);
+        token = withVariant("M", foreign ?? variants.m);
         break;
       case "D":
-        token = withVariant("D", variants.d);
+        token = withVariant("D", foreign ?? variants.d);
         break;
       case "N":
-        token = withVariant("N", variants.n);
+        token = withVariant("N", foreign ?? variants.n);
         break;
       case "Y":
         token = "M₁";
@@ -772,3 +846,170 @@ export function decodeForEditing(encoded: string | null | undefined): string {
   }
   return parts.join(" ");
 }
+
+const ANYA_LETTERS = new Set(["s", "r", "g", "m", "p", "d", "n"]);
+
+function scaleLetter(c: string): string {
+  if (c === "X" || c === "Y" || c === "x" || c === "y") return "m";
+  return c.toLowerCase();
+}
+
+/** Rules stored for this raga name. Empty when the raga has no anya swara. */
+export function exceptionsForName(name: string): AnyaRule[] {
+  return ANYA_BY_NAME.get(normalize(name)) ?? [];
+}
+
+/** Editor text, one phrase per comma. Example: `ava: d n2 d`. */
+export function formatAnyaExceptions(rules: readonly AnyaRule[]): string {
+  return rules
+    .map((rule) => {
+      const phrase = `${rule.before} ${rule.note}${rule.variant} ${rule.after}`;
+      return rule.when === "both" ? phrase : `${rule.when}: ${phrase}`;
+    })
+    .join(", ");
+}
+
+/**
+ * Read the easy exception text. Each phrase is three notes, and the foreign
+ * note carries its number: `ava: d n2 d`. Commas or new lines separate phrases.
+ * A phrase with no `aro:` or `ava:` applies in both directions.
+ */
+export function parseAnyaExceptions(input: string | null | undefined): AnyaRule[] {
+  if (input == null || input.trim() === "") return [];
+  const rules: AnyaRule[] = [];
+  for (const raw of input.split(/[,;\n]+/)) {
+    const piece = raw.trim();
+    if (piece === "") continue;
+    rules.push(parseAnyaPhrase(piece));
+  }
+  return rules;
+}
+
+function parseAnyaPhrase(piece: string): AnyaRule {
+  let when: AnyaWhen = "both";
+  let body = piece;
+  const prefixed = /^(aro|ava|arohana|avarohana|arohanam|avarohanam)\s*:\s*(.+)$/i.exec(piece);
+  if (prefixed) {
+    const tag = prefixed[1]!.toLowerCase();
+    when = tag.startsWith("ava") ? "ava" : "aro";
+    body = prefixed[2]!.trim();
+  }
+  const tokens = body.split(/\s+/).filter((token) => token !== "");
+  if (tokens.length !== 3) {
+    throw new Error(`Write three notes, with the number on the foreign one. Example: ava: d n2 d`);
+  }
+  const parsed = tokens.map(parseAnyaToken);
+  const numbered = parsed.filter((token) => token.variant != null);
+  if (numbered.length !== 1 || parsed[1]!.variant == null) {
+    throw new Error(`Put the number on the middle note. Example: ava: d n2 d`);
+  }
+  const note = parsed[1]!.letter;
+  const variant = parsed[1]!.variant!;
+  if (note === "s" || note === "p") throw new Error("Sa and Pa have no foreign variant.");
+  const max = note === "m" ? 2 : 3;
+  if (variant < 1 || variant > max) {
+    throw new Error(`${note.toUpperCase()} variant must be 1–${max}.`);
+  }
+  return { when, before: parsed[0]!.letter, note, variant, after: parsed[2]!.letter };
+}
+
+function parseAnyaToken(token: string): { letter: string; variant: number | null } {
+  const m = /^([srgmpdn])([1-3])?$/i.exec(token.trim());
+  if (m == null) throw new Error(`“${token}” is not a note. Use s r g m p d n, and a number on the foreign note.`);
+  const letter = m[1]!.toLowerCase();
+  if (!ANYA_LETTERS.has(letter)) throw new Error(`“${token}” is not a note.`);
+  return { letter, variant: m[2] == null ? null : Number.parseInt(m[2], 10) };
+}
+
+function readStoredExceptions(value: unknown): AnyaRule[] {
+  if (typeof value === "string") return parseAnyaExceptions(value);
+  if (!Array.isArray(value)) throw new Error("exceptions");
+  const rules: AnyaRule[] = [];
+  for (const item of value) {
+    if (typeof item === "string") {
+      rules.push(...parseAnyaExceptions(item));
+      continue;
+    }
+    if (item == null || typeof item !== "object") throw new Error("exceptions");
+    const o = item as Record<string, unknown>;
+    const whenRaw = typeof o.when === "string" ? o.when : "both";
+    const prefix = whenRaw === "both" || whenRaw === "" ? "" : `${whenRaw}: `;
+    let phrase = typeof o.phrase === "string" ? o.phrase : "";
+    if (phrase === "" && typeof o.before === "string" && typeof o.note === "string" && typeof o.after === "string") {
+      const variant = typeof o.variant === "number" ? String(o.variant) : "";
+      phrase = `${o.before} ${o.note}${variant} ${o.after}`;
+    }
+    rules.push(...parseAnyaExceptions(prefix + phrase));
+  }
+  return rules;
+}
+
+function readExceptionDocument(text: string): { name: string; exceptions: AnyaRule[] }[] {
+  try {
+    const parsed = JSON.parse(text) as { entries?: unknown };
+    if (!Array.isArray(parsed.entries)) return [];
+    const out: { name: string; exceptions: AnyaRule[] }[] = [];
+    for (const item of parsed.entries) {
+      if (item == null || typeof item !== "object") continue;
+      const o = item as Record<string, unknown>;
+      const name = typeof o.name === "string" ? o.name.trim() : "";
+      if (name === "") continue;
+      try {
+        out.push({ name, exceptions: readStoredExceptions(o.exceptions ?? []) });
+      } catch {
+        /* skip a malformed bundled phrase */
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Variant for a note sitting between `before` and `after`, or null when the
+ * parent mēḷakarta's own variant should stay. `direction` is the scale line
+ * or, in a song, the local contour.
+ */
+export function anyaVariant(
+  rules: readonly AnyaRule[],
+  before: string | null,
+  note: string,
+  after: string | null,
+  direction: AnyaWhen | null,
+): number | null {
+  if (before == null || after == null || rules.length === 0) return null;
+  const hits = rules.filter(
+    (rule) => rule.before === before && rule.note === note && rule.after === after && ruleApplies(rule, direction),
+  );
+  if (hits.length === 0) return null;
+  if (direction === "aro" || direction === "ava") {
+    const exact = hits.find((rule) => rule.when === direction);
+    if (exact) return exact.variant;
+  }
+  return hits[0]!.variant;
+}
+
+function ruleApplies(rule: AnyaRule, direction: AnyaWhen | null): boolean {
+  if (rule.when === "both" || direction == null || direction === "both") return true;
+  return rule.when === direction;
+}
+
+/** Semitone for an anya swara in this phrase, or null to keep the raga's usual pitch. */
+export function anyaSemitone(
+  name: string,
+  before: string | null,
+  note: string,
+  after: string | null,
+  direction: AnyaWhen | null,
+): number | null {
+  const variant = anyaVariant(exceptionsForName(name), before, note, after, direction);
+  if (variant == null) return null;
+  return VARIANT_SEMITONE[`${note}${variant}`] ?? null;
+}
+
+loadBundledExceptions();
+loadBundledCorrections();
+loadCorrectionsFromStorage();
+correctionsLoaded += loadCorrectionTsv(storageGet(LS_MEL), MEL_OVERRIDE);
+loadJsonCorrections();

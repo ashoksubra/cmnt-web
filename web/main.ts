@@ -1464,6 +1464,7 @@ function fillEditRagaForm(name: string): void {
   editRagaCurrent.textContent =
     `Current: Melakarta ${scale.melakarta} (${melLabel})\n` +
     `Aro: ${scale.aro}   Ava: ${scale.ava}` +
+    (scale.exceptions ? `   Anya: ${scale.exceptions}` : "") +
     (scale.dwija ? "   [dwi-madhyama]" : "");
 }
 
