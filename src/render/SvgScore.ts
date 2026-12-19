@@ -17,6 +17,7 @@ import {
   parseRagamTalamHeading,
   type RagamTalamDisplayOverrides,
 } from "../core/RagamTalamDisplay.js";
+import { displayForName } from "../core/Ragas.js";
 import { Fraction } from "../model/Fraction.js";
 
 export type SvgScoreOptions = {
@@ -313,8 +314,11 @@ function renderHeading(
   if (isRagamTalam) {
     const parts = parseRagamTalamHeading(rawText);
     if (parts != null) {
+      const songRoman = ragamTalamOverrides?.ragaRoman ?? h.ragaDisplayRoman ?? null;
+      const catalogueRoman =
+        script != null && parts.ragaName != null ? displayForName(parts.ragaName) : "";
       const merged: RagamTalamDisplayOverrides = {
-        ragaRoman: ragamTalamOverrides?.ragaRoman ?? h.ragaDisplayRoman ?? null,
+        ragaRoman: songRoman && songRoman.trim() !== "" ? songRoman : catalogueRoman || null,
         talaRoman: ragamTalamOverrides?.talaRoman ?? h.talaDisplayRoman ?? null,
       };
       rawText = formatRagamTalamDisplay(parts, script, merged);

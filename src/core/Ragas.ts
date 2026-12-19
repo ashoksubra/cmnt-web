@@ -8,7 +8,14 @@
  * Ported from CMNT-Notation-Studio-source/src/cmnt/core/Ragas.java
  */
 import { melakartaVariantNumbers, VARIANT_SEMITONE } from "./Melakarta.js";
-import { janyasDwijaTsv, janyasTsv, ragaCorrectionsJson, ragaExceptionsJson, sriRagamTsv } from "./ragasTables.js";
+import {
+  janyasDwijaTsv,
+  janyasTsv,
+  ragaCorrectionsJson,
+  ragaDisplaysJson,
+  ragaExceptionsJson,
+  sriRagamTsv,
+} from "./ragasTables.js";
 
 /** Index 0 is unused so melakarta numbers (1-72) index directly. */
 export const MELAKARTA_NAMES: readonly (string | null)[] = [
@@ -137,6 +144,9 @@ export type AnyaRule = {
 
 const ANYA_BY_NAME = new Map<string, AnyaRule[]>();
 const BASE_ANYA = new Map<string, AnyaRule[]>();
+/** CMNT-roman spelling used on Indic scores. The map key is the catalogue name. */
+const DISPLAY_BY_NAME = new Map<string, string>();
+const BASE_DISPLAY = new Map<string, string>();
 
 const JANYA_BY_NAME = new Map<string, JanyaRaga>();
 const DWIJA_BY_NAME = new Map<string, JanyaRaga>();
@@ -170,6 +180,11 @@ type StoredCorrection = {
    * An empty list clears them.
    */
   exceptions: AnyaRule[] | null;
+  /**
+   * CMNT-roman display spelling. `null` means this record does not change it.
+   * An empty string clears it.
+   */
+  display: string | null;
 };
 
 let correctionsLoaded = 0;
@@ -251,6 +266,8 @@ export type ScaleApproval = {
   dwija: boolean;
   /** Easy phrases, such as `ava: d n2 d`. Empty when the raga has none. */
   exceptions: string;
+  /** CMNT-roman spelling for local-language scores. Empty when none is stored. */
+  display: string;
   /** True when the approved scale is the bundled one, so the correction was dropped. */
   removed: boolean;
 };
@@ -267,6 +284,7 @@ export function applyCorrection(
   avaInput: string,
   dwija: boolean,
   exceptionsInput?: string | null,
+  displayInput?: string | null,
 ): ScaleApproval {
   const aro = encodeUserSequence(aroInput);
   const ava = encodeUserSequence(avaInput);
@@ -280,18 +298,33 @@ export function applyCorrection(
   const useDwija = !isMel && (dwija || aro.includes("X") || aro.includes("Y") || ava.includes("X") || ava.includes("Y"));
   const exceptions =
     exceptionsInput === undefined ? exceptionsForName(trimmed) : parseAnyaExceptions(exceptionsInput ?? "");
-  const stored: StoredCorrection = { name: trimmed, melakarta: parent, aro, ava, dwija: useDwija, exceptions };
+  const display = displayInput === undefined ? displayForName(trimmed) : normalizeDisplay(displayInput ?? "");
+  const stored: StoredCorrection = {
+    name: trimmed,
+    melakarta: parent,
+    aro,
+    ava,
+    dwija: useDwija,
+    exceptions,
+    display,
+  };
   if (matchesBundled(stored)) {
     restoreBundled(trimmed);
     forgetStored(trimmed);
     invalidateRagaIndex();
     correctionsLoaded++;
-    return { ...stored, dwija: useDwija, exceptions: formatAnyaExceptions(exceptions), removed: true };
+    return {
+      ...stored,
+      dwija: useDwija,
+      exceptions: formatAnyaExceptions(exceptions),
+      display,
+      removed: true,
+    };
   }
   installCorrection(stored, true);
   invalidateRagaIndex();
   correctionsLoaded++;
-  return { ...stored, exceptions: formatAnyaExceptions(exceptions), removed: false };
+  return { ...stored, exceptions: formatAnyaExceptions(exceptions), display, removed: false };
 }
 
 function persistRemoveFromStorage(key: string, name: string): void {
@@ -326,7 +359,7 @@ function asStored(value: unknown): StoredCorrection | null {
   if (name === "") return null;
   if (o.deleted === true) {
     const parent = Number.isInteger(melakarta) && melakarta >= 1 && melakarta <= 72 ? melakarta : 1;
-    return { name, melakarta: parent, aro: "S", ava: "S", dwija: false, deleted: true, exceptions: null };
+    return { name, melakarta: parent, aro: "S", ava: "S", dwija: false, deleted: true, exceptions: null, display: null };
   }
   if (!Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) return null;
   if (!/^[SRGMPDNXY]+$/.test(aro) || !/^[SRGMPDNXY]+$/.test(ava)) return null;
@@ -338,7 +371,9 @@ function asStored(value: unknown): StoredCorrection | null {
       return null;
     }
   }
-  return { name, melakarta, aro, ava, dwija: o.dwija === true, exceptions };
+  let display: string | null = null;
+  if (typeof o.display === "string") display = normalizeDisplay(o.display);
+  return { name, melakarta, aro, ava, dwija: o.dwija === true, exceptions, display };
 }
 
 function readJsonDocument(text: string | null): StoredCorrection[] {
@@ -362,6 +397,38 @@ function loadBundledExceptions(): void {
     const rules = entry.exceptions ?? [];
     BASE_ANYA.set(normalize(entry.name), rules);
     ANYA_BY_NAME.set(normalize(entry.name), rules);
+  }
+}
+
+function normalizeDisplay(input: string): string {
+  return input.trim().replace(/\s+/g, " ");
+}
+
+/** CMNT-roman spelling stored for this catalogue name, or "" when none is stored. */
+export function displayForName(name: string): string {
+  const direct = DISPLAY_BY_NAME.get(normalize(name));
+  if (direct != null) return direct;
+  const n = normalize(name);
+  if (n === "hamsadhwani" || n === "hamsadhvani") return DISPLAY_BY_NAME.get(normalize("Hamsadwani")) ?? "";
+  return "";
+}
+
+function loadBundledDisplays(): void {
+  try {
+    const parsed = JSON.parse(ragaDisplaysJson) as { entries?: unknown };
+    if (!Array.isArray(parsed.entries)) return;
+    for (const item of parsed.entries) {
+      if (item == null || typeof item !== "object") continue;
+      const o = item as Record<string, unknown>;
+      const name = typeof o.name === "string" ? o.name.trim() : "";
+      const display = typeof o.display === "string" ? normalizeDisplay(o.display) : "";
+      if (name === "" || display === "") continue;
+      const key = normalize(name);
+      BASE_DISPLAY.set(key, display);
+      DISPLAY_BY_NAME.set(key, display);
+    }
+  } catch {
+    /* a broken display table leaves catalogue names on the score */
   }
 }
 
@@ -393,6 +460,8 @@ function matchesBundled(entry: StoredCorrection): boolean {
   const sameExceptions =
     formatAnyaExceptions(entry.exceptions ?? []) === formatAnyaExceptions(BASE_ANYA.get(normalize(entry.name)) ?? []);
   if (!sameExceptions) return false;
+  const sameDisplay = (entry.display ?? "") === (BASE_DISPLAY.get(normalize(entry.name)) ?? "");
+  if (!sameDisplay) return false;
   if (melakartaNumberForName(entry.name) != null) {
     return entry.aro === "SRGMPDNS" && entry.ava === "SNDPMGRS";
   }
@@ -407,6 +476,9 @@ function restoreBundled(name: string): void {
   const baseAnya = BASE_ANYA.get(key);
   if (baseAnya != null) ANYA_BY_NAME.set(key, baseAnya);
   else ANYA_BY_NAME.delete(key);
+  const baseDisplay = BASE_DISPLAY.get(key);
+  if (baseDisplay != null) DISPLAY_BY_NAME.set(key, baseDisplay);
+  else DISPLAY_BY_NAME.delete(key);
   MEL_OVERRIDE.delete(key);
   const baseJ = BASE_JANYA.get(key);
   const baseD = BASE_DWIJA.get(key);
@@ -422,6 +494,7 @@ function dropRaga(name: string): void {
   DWIJA_BY_NAME.delete(key);
   MEL_OVERRIDE.delete(key);
   ANYA_BY_NAME.delete(key);
+  DISPLAY_BY_NAME.delete(key);
 }
 
 /**
@@ -444,7 +517,16 @@ export function removeRaga(name: string): { name: string; melakarta: number; bun
   persistRemoveFromStorage(LS_MEL, trimmed);
   if (bundled) {
     upsertJson(
-      { name: trimmed, melakarta: scale.melakarta, aro: "S", ava: "S", dwija: false, deleted: true, exceptions: null },
+      {
+        name: trimmed,
+        melakarta: scale.melakarta,
+        aro: "S",
+        ava: "S",
+        dwija: false,
+        deleted: true,
+        exceptions: null,
+        display: null,
+      },
       trimmed,
     );
   } else {
@@ -467,6 +549,7 @@ export function renameRaga(
   avaInput: string,
   dwija: boolean,
   exceptionsInput?: string | null,
+  displayInput?: string | null,
 ): { saved: ScaleApproval; removed: string | null; bundled: boolean } {
   const prev = from?.trim() ?? "";
   const next = to?.trim() ?? "";
@@ -479,7 +562,8 @@ export function renameRaga(
     throw new Error(`“${next}” is already in the catalogue.`);
   }
   const carried = exceptionsInput === undefined ? formatAnyaExceptions(exceptionsForName(prev)) : exceptionsInput;
-  const saved = applyCorrection(next, melakarta, aroInput, avaInput, dwija, carried);
+  const carriedDisplay = displayInput === undefined ? displayForName(prev) : displayInput;
+  const saved = applyCorrection(next, melakarta, aroInput, avaInput, dwija, carried, carriedDisplay);
   if (normalize(prev) === normalize(next)) return { saved, removed: null, bundled: false };
   const dropped = removeRaga(prev);
   return { saved, removed: prev, bundled: dropped.bundled };
@@ -499,6 +583,10 @@ function installCorrection(entry: StoredCorrection, persist: boolean): void {
   const key = normalize(entry.name);
   const row: JanyaRaga = { name: entry.name, melakarta: entry.melakarta, aro: entry.aro, ava: entry.ava };
   if (entry.exceptions != null) ANYA_BY_NAME.set(key, entry.exceptions);
+  if (entry.display != null) {
+    if (entry.display === "") DISPLAY_BY_NAME.delete(key);
+    else DISPLAY_BY_NAME.set(key, entry.display);
+  }
   if (melakartaNumberForName(entry.name) != null) {
     const mel = melakartaNumberForName(entry.name)!;
     const fixed: JanyaRaga = { ...row, melakarta: mel };
@@ -686,6 +774,8 @@ export type RagaScale = {
   dwija: boolean;
   /** Easy phrases for the editor, such as `ava: d n2 d`. */
   exceptions: string;
+  /** CMNT-roman spelling for local-language scores. */
+  display: string;
 };
 
 export function scaleForName(name: string): RagaScale | null {
@@ -701,6 +791,7 @@ export function scaleForName(name: string): RagaScale | null {
     rendered: headingAroAva(trimmed) ?? "",
     dwija: looked.kind === "DWIJA",
     exceptions: formatAnyaExceptions(exceptionsForName(trimmed)),
+    display: displayForName(trimmed),
   };
 }
 
@@ -1009,6 +1100,7 @@ export function anyaSemitone(
 }
 
 loadBundledExceptions();
+loadBundledDisplays();
 loadBundledCorrections();
 loadCorrectionsFromStorage();
 correctionsLoaded += loadCorrectionTsv(storageGet(LS_MEL), MEL_OVERRIDE);

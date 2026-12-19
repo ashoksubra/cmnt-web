@@ -90,6 +90,7 @@ export {
   parseAnyaExceptions,
   formatAnyaExceptions,
   exceptionsForName,
+  displayForName,
   correctionsLoadedCount,
   MELAKARTA_NAMES,
 } from "./core/Ragas.js";

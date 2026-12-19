@@ -192,6 +192,15 @@ describe("Ragas", () => {
     removeRaga(name);
   });
 
+  it("stores a display spelling without changing the catalogue lookup name", () => {
+    const name = "DisplaySpellingRagaXYZ";
+    applyCorrection(name, 29, "S R G P N S", "S N P G R S", false, "", "kalyaNi");
+    expect(scaleForName(name)?.name).toBe(name);
+    expect(scaleForName(name)?.display).toBe("kalyaNi");
+    expect(janyaForName(name)?.aro).toBe("SRGPNS");
+    removeRaga(name);
+  });
+
   it("applyCorrection overrides a bundled janya Aro/Ava", () => {
     const orig = janyaForName("Hamsadwani");
     expect(orig).not.toBeNull();

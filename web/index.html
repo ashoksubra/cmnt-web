@@ -128,7 +128,7 @@
           <button id="stop-btn" type="button" class="secondary-btn" title="Stop (⌘/Ctrl+.)">■ Stop</button>
         </div>
 
-        <div class="header-overrides" title="Catalogue names stay roman on Indic scores. Optional CMNT-roman ragam spelling (with @/#/~n) is saved as RaagamDisplay: and transliterated. Talam uses the fixed catalogue — no custom save.">
+        <div class="header-overrides" title="Optional CMNT-roman spelling for this song only. It overrides the raga's stored display spelling. Talam uses the fixed catalogue.">
           <label class="field field-grow">
             <span>Raagam display (roman)</span>
             <input
@@ -269,6 +269,10 @@
               <label class="field scale-anya">
                 <span>Anya swara</span>
                 <input id="hdr-anya" type="text" spellcheck="false" autocomplete="off" placeholder="ava: d n2 d" title="Foreign note, only between the two neighbors. Example: ava: d n2 d" />
+              </label>
+              <label class="field scale-display">
+                <span>Display spelling</span>
+                <input id="hdr-display" type="text" spellcheck="false" autocomplete="off" placeholder="kalyANi" title="CMNT-roman spelling. Tamil, Telugu, Kannada, and Sanskrit scores transliterate this. The raga name above stays the catalogue key." />
               </label>
               <div class="scale-actions">
                 <button type="button" id="hdr-add-raga" class="scale-approve">Add</button>

@@ -14,6 +14,7 @@ type CatalogueEntry = {
   dwija: boolean;
   deleted?: boolean;
   exceptions?: { when: string; phrase: string }[];
+  display?: string;
 };
 
 /** Dev-server only: Approve writes resources/ragas/corrections.json. */
@@ -58,7 +59,8 @@ function ragaCorrectionWriter(): Plugin {
               if (!Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) throw new Error("melakarta");
               if (!/^[SRGMPDNXY]+$/.test(aro) || !/^[SRGMPDNXY]+$/.test(ava)) throw new Error("scale");
               const exceptions = readExceptions(body.exceptions);
-              doc.entries.push({ name, melakarta, aro, ava, dwija: body.dwija === true, exceptions });
+              const display = typeof body.display === "string" ? body.display.trim() : "";
+              doc.entries.push({ name, melakarta, aro, ava, dwija: body.dwija === true, exceptions, display });
             }
             doc.entries.sort((a, b) => a.name.localeCompare(b.name));
             writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
@@ -111,6 +113,7 @@ function readCatalogue(file: string): { entries: CatalogueEntry[] } {
         ava: o.ava,
         dwija: o.dwija === true,
         exceptions: readExceptions(o.exceptions),
+        display: typeof o.display === "string" ? o.display : "",
       });
     }
     return { entries };
