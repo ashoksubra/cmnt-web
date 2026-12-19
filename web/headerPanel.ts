@@ -9,6 +9,7 @@ import {
   melakartaName,
   MELAKARTA_NAMES,
   previewAroAva,
+  parseAnyaExceptions,
   removeRaga,
   renameRaga,
   scaleForName,
@@ -101,6 +102,7 @@ export function mountHeaderPanel(opts: {
   const scaleMeta = document.querySelector<HTMLElement>("#hdr-scale-meta")!;
   const aro = document.querySelector<HTMLInputElement>("#hdr-aro")!;
   const ava = document.querySelector<HTMLInputElement>("#hdr-ava")!;
+  const anya = document.querySelector<HTMLInputElement>("#hdr-anya")!;
   const addBtn = document.querySelector<HTMLButtonElement>("#hdr-add-raga")!;
   const saveBtn = document.querySelector<HTMLButtonElement>("#hdr-save-raga")!;
   const deleteBtn = document.querySelector<HTMLButtonElement>("#hdr-delete-raga")!;
@@ -231,6 +233,7 @@ export function mountHeaderPanel(opts: {
       scaleMeta.textContent = "Type a raga name to see its ārohaṇam and avarohaṇam.";
       setText(aro, "");
       setText(ava, "");
+      setText(anya, "");
       melField.hidden = true;
       melSelect.disabled = false;
       melSelect.value = "";
@@ -257,6 +260,9 @@ export function mountHeaderPanel(opts: {
     if (identChanged && scale) {
       if (document.activeElement !== aro) aro.value = scale.aro;
       if (document.activeElement !== ava) ava.value = scale.ava;
+      if (document.activeElement !== anya) anya.value = scale.exceptions;
+    } else if (identChanged && !renaming && document.activeElement !== anya) {
+      anya.value = "";
     }
     const mel = chosenMelakarta();
     const parent = melakartaName(mel);
@@ -303,7 +309,13 @@ export function mountHeaderPanel(opts: {
       preview.textContent = aro.value.trim() || ava.value.trim() ? "Choose a mēḷakarta to place the note variants." : "";
       return;
     }
-    const line = previewAroAva(mel, aro.value, ava.value);
+    try {
+      parseAnyaExceptions(anya.value);
+    } catch (err) {
+      preview.textContent = err instanceof Error ? err.message : String(err);
+      return;
+    }
+    const line = previewAroAva(mel, aro.value, ava.value, anya.value);
     preview.textContent = line ?? "";
   }
 
@@ -419,7 +431,7 @@ export function mountHeaderPanel(opts: {
     commit();
     let result: ScaleApproval;
     try {
-      result = applyCorrection(name, mel, notes.aro, notes.ava, false);
+      result = applyCorrection(name, mel, notes.aro, notes.ava, false, anya.value);
     } catch (err) {
       opts.onScaleError?.(err instanceof Error ? err.message : String(err));
       return;
@@ -457,12 +469,12 @@ export function mountHeaderPanel(opts: {
     let previousName: string | undefined;
     try {
       if (renaming) {
-        const renamed = renameRaga(editingName, name, mel, notes.aro, notes.ava, known?.dwija ?? false);
+        const renamed = renameRaga(editingName, name, mel, notes.aro, notes.ava, known?.dwija ?? false, anya.value);
         result = renamed.saved;
         previousName = renamed.removed ?? undefined;
         if (renamed.removed) await registerRemoval(renamed.removed, renamed.bundled);
       } else {
-        result = applyCorrection(name, mel, notes.aro, notes.ava, known?.dwija ?? false);
+        result = applyCorrection(name, mel, notes.aro, notes.ava, known?.dwija ?? false, anya.value);
       }
     } catch (err) {
       opts.onScaleError?.(err instanceof Error ? err.message : String(err));
@@ -574,7 +586,7 @@ export function mountHeaderPanel(opts: {
     custom.addEventListener("input", schedule);
     custom.addEventListener("change", commit);
   }
-  for (const input of [aro, ava]) {
+  for (const input of [aro, ava, anya]) {
     input.addEventListener("input", () => {
       scaleDirty = true;
       refreshPreview();
@@ -631,8 +643,16 @@ async function registerCorrection(result: ScaleApproval): Promise<boolean> {
     aro: result.aro,
     ava: result.ava,
     dwija: result.dwija,
+    exceptions: exceptionRecords(result.exceptions),
     remove: result.removed,
   });
+}
+
+function exceptionRecords(text: string): { when: string; phrase: string }[] {
+  return parseAnyaExceptions(text).map((rule) => ({
+    when: rule.when,
+    phrase: `${rule.before} ${rule.note}${rule.variant} ${rule.after}`,
+  }));
 }
 
 async function registerRemoval(name: string, bundled: boolean): Promise<boolean> {

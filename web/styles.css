@@ -635,6 +635,7 @@ body {
 .scale-meta,
 .scale-preview,
 .scale-mel,
+.scale-anya,
 .scale-actions {
   grid-column: 1 / -1;
 }

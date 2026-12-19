@@ -13,3 +13,5 @@ export const janyasDwijaTsv = loadFromFs("janyas_dwija.tsv");
 export const sriRagamTsv = loadFromFs("sri_ragam.tsv");
 /** Approved scale corrections. Empty until a raga is approved. */
 export const ragaCorrectionsJson = loadFromFs("corrections.json");
+/** Bundled anya-swara phrases, such as Sowrashtram's avarohana d n2 d. */
+export const ragaExceptionsJson = loadFromFs("exceptions.json");

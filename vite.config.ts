@@ -13,6 +13,7 @@ type CatalogueEntry = {
   ava: string;
   dwija: boolean;
   deleted?: boolean;
+  exceptions?: { when: string; phrase: string }[];
 };
 
 /** Dev-server only: Approve writes resources/ragas/corrections.json. */
@@ -56,7 +57,8 @@ function ragaCorrectionWriter(): Plugin {
               const ava = typeof body.ava === "string" ? body.ava : "";
               if (!Number.isInteger(melakarta) || melakarta < 1 || melakarta > 72) throw new Error("melakarta");
               if (!/^[SRGMPDNXY]+$/.test(aro) || !/^[SRGMPDNXY]+$/.test(ava)) throw new Error("scale");
-              doc.entries.push({ name, melakarta, aro, ava, dwija: body.dwija === true });
+              const exceptions = readExceptions(body.exceptions);
+              doc.entries.push({ name, melakarta, aro, ava, dwija: body.dwija === true, exceptions });
             }
             doc.entries.sort((a, b) => a.name.localeCompare(b.name));
             writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
@@ -70,6 +72,21 @@ function ragaCorrectionWriter(): Plugin {
       });
     },
   };
+}
+
+function readExceptions(value: unknown): { when: string; phrase: string }[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error("exceptions");
+  const out: { when: string; phrase: string }[] = [];
+  for (const item of value) {
+    if (item == null || typeof item !== "object") throw new Error("exceptions");
+    const o = item as Record<string, unknown>;
+    const when = o.when === "aro" || o.when === "ava" || o.when === "both" ? o.when : "";
+    const phrase = typeof o.phrase === "string" ? o.phrase.trim() : "";
+    if (when === "" || !/^[srgmpdn] [srgmpdn][1-3] [srgmpdn]$/.test(phrase)) throw new Error("exceptions");
+    out.push({ when, phrase });
+  }
+  return out;
 }
 
 function readCatalogue(file: string): { entries: CatalogueEntry[] } {
@@ -93,6 +110,7 @@ function readCatalogue(file: string): { entries: CatalogueEntry[] } {
         aro: o.aro,
         ava: o.ava,
         dwija: o.dwija === true,
+        exceptions: readExceptions(o.exceptions),
       });
     }
     return { entries };
